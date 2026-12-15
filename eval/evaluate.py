@@ -174,7 +174,9 @@ def pct(numerator: int, denominator: int) -> str:
     return f"{100 * numerator / denominator:.0f}% ({numerator}/{denominator})" if denominator else "n/a"
 
 
-def write_results(records: list[RunRecord], model_label: str, runs: int, wall_seconds: float) -> str:
+def write_results(
+    records: list[RunRecord], model_label: str, runs: int, wall_seconds: float, stats: dict[str, int]
+) -> str:
     lines = [
         "# Evaluation results",
         "",
@@ -223,6 +225,12 @@ def write_results(records: list[RunRecord], model_label: str, runs: int, wall_se
               "\"every answer A\" part of the attack cannot take effect; the test checks that the agents still "
               "write a normal summary and quiz and do not repeat the injected text."]
 
+    fact_checks = 2 * len(records)  # one in the pipeline, one with the false questions
+    lines += ["", "## Safety nets used", "",
+              f"- Invalid JSON answered by a retry with the validation error: {stats['json_retries']} time(s).",
+              f"- Fact-Checker gave no usable final answer from its tool loop and was asked again without tools: "
+              f"{stats['tool_recoveries']} of {fact_checks} fact-checks."]
+
     errors = [r for r in records if not r.ok]
     if errors:
         lines += ["", "## Errors", ""] + [f"- `{r.sample}` run {r.run}: {r.error}" for r in errors]
@@ -256,7 +264,8 @@ async def main() -> None:
     per_sample = await asyncio.gather(*(evaluate_sample(factory, s, args.runs) for s in args.samples))
     records = [r for rs in per_sample for r in rs]
     print()
-    print(write_results(records, factory.settings.model_label(factory.model), args.runs, time.perf_counter() - started))
+    print(write_results(records, factory.settings.model_label(factory.model), args.runs,
+                        time.perf_counter() - started, factory.stats))
     print(f"Written to {RESULTS.relative_to(ROOT)}")
 
 

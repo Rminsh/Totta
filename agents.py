@@ -198,6 +198,7 @@ class AgentFactory:
         self.settings = settings
         self.model = settings.model
         self._fallback_used = False
+        self.stats = {"json_retries": 0, "tool_recoveries": 0}  # how often the safety nets were needed
 
     def _client(self, model: str, max_tool_calls: int | None = None) -> OpenAIChatClient | OpenAIChatCompletionClient:
         cls = OpenAIChatCompletionClient if self.settings.api_style == "chat" else OpenAIChatClient
@@ -274,6 +275,7 @@ class AgentFactory:
             return _parse(text, schema, check)
         except ValueError as err:  # OutputFormatError is a ValueError
             trace(spec.name, f"invalid output ({_short(str(err))}); retrying once")
+            self.stats["json_retries"] += 1
             retry_prompt = (
                 f"{prompt}\n\nYour previous reply could not be used: {err}.\n"
                 "Do the task again and reply with ONLY the JSON object in the required format."
@@ -312,9 +314,11 @@ class AgentFactory:
             try:
                 return _parse(response.text or "", schema, check)
             except ValueError as err:
-                trace(spec.name, f"no usable final answer ({_short(str(err), 80)}); asking for it without tools")
+                problem = str(err)  # `err` is unbound after the except block
+                self.stats["tool_recoveries"] += 1
+                trace(spec.name, f"no usable final answer ({_short(problem, 80)}); asking for it without tools")
             response = await agent.run(
-                f"Stop searching. Your reply could not be used: {err}.\n"
+                f"Stop searching. Your reply could not be used: {problem}.\n"
                 "Using the search results you already have, reply now with ONLY the final JSON object "
                 "in the required format, with an entry for every question.",
                 session=session,
