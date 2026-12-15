@@ -72,8 +72,10 @@ def _normalize(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
 
 
-def make_search_notes_tool(index: NotesIndex, role: str = "Fact-Checker") -> FunctionTool:
-    """Build the `search_notes` tool bound to one set of notes."""
+def make_search_notes_tool(
+    index: NotesIndex, role: str = "Fact-Checker", calls: list[str] | None = None
+) -> FunctionTool:
+    """Build the `search_notes` tool bound to one set of notes. Each query is appended to `calls`."""
 
     def search_notes(
         query: Annotated[str, Field(description="Text to look for, e.g. the supporting quote or the correct answer.")],
@@ -82,6 +84,8 @@ def make_search_notes_tool(index: NotesIndex, role: str = "Fact-Checker") -> Fun
         """Search the original lecture notes. Returns the best-matching passages with a similarity
         score from 0 to 100, and whether the query appears word-for-word in the notes. A high score
         means the words overlap; it does not prove the passage supports a claim."""
+        if calls is not None:
+            calls.append(query)
         results = index.search(query, top_k)
         verbatim = index.appears_verbatim(query)
         best = f"best={results[0]['score']}" if results else "no results"
