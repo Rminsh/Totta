@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from collections.abc import Callable, Sequence
 from typing import Annotated, Any
 
 from agent_framework import FunctionTool, tool
@@ -117,16 +118,69 @@ def save_study_pack(filename: str, markdown: str, output_dir: Path = OUTPUT_DIR)
     return str(path)
 
 
+def study_pack_problems(markdown: str, questions: Sequence[Any]) -> list[str]:
+    """Check that a study pack reproduces the approved questions faithfully.
+
+    Returns a list of problems (empty if the pack is faithful): every question, option, answer
+    letter and supporting quote must appear, in order, and the answer key must match its question.
+    """
+    problems: list[str] = []
+    quiz_part, _, key_part = markdown.partition("## Answer key")
+    if not key_part:
+        return ["the '## Answer key' section is missing"]
+    quiz_norm = _normalize(quiz_part)
+
+    position = 0
+    for number, q in enumerate(questions, start=1):
+        found = quiz_norm.find(_normalize(q.question), position)
+        if found < 0:
+            problems.append(f"question {number} text is missing or changed in the Quiz section")
+            continue
+        position = found
+        for letter, option in zip("ABCD", q.options):
+            if _normalize(option) not in quiz_norm:
+                problems.append(f"question {number}, option {letter} is missing or changed")
+
+    headings = len(re.findall(r"(?m)^###\s", quiz_part))
+    if headings != len(questions):
+        problems.append(f"the Quiz section has {headings} questions; expected exactly {len(questions)}")
+
+    entries = re.split(r"(?m)^\s*(\d+)\.\s", key_part)[1:]  # [num, body, num, body, ...]
+    key = {int(n): body for n, body in zip(entries[::2], entries[1::2])}
+    for number, q in enumerate(questions, start=1):
+        body = key.get(number)
+        if body is None:
+            problems.append(f"answer key entry {number} is missing")
+            continue
+        if not re.search(rf"\b{q.answer}\b", body.split("\n")[0]):
+            problems.append(f"answer key entry {number} must give letter {q.answer}")
+        if _normalize(q.supporting_quote) not in _normalize(body):
+            problems.append(f"answer key entry {number} must quote its own supporting quote: \"{_shorten(q.supporting_quote, 60)}\"")
+    return problems
+
+
 def make_save_study_pack_tool(
-    saved: list[str], output_dir: Path = OUTPUT_DIR, role: str = "Editor"
+    saved: list[str],
+    output_dir: Path = OUTPUT_DIR,
+    role: str = "Editor",
+    validate: Callable[[str], list[str]] | None = None,
 ) -> FunctionTool:
-    """Build the `save_study_pack` tool. Every saved path is appended to `saved`."""
+    """Build the `save_study_pack` tool. Every saved path is appended to `saved`.
+
+    If `validate` returns problems, nothing is saved and the problems are returned to the agent,
+    which can fix the Markdown and call the tool again.
+    """
 
     def save_study_pack_tool(
         filename: Annotated[str, Field(description="File name for the study pack, e.g. 'rag_study_pack.md'.")],
         markdown: Annotated[str, Field(description="The complete study pack in Markdown.")],
     ) -> str:
-        """Save the finished study pack as a Markdown file in the output folder. Returns the saved path."""
+        """Save the finished study pack as a Markdown file in the output folder. Returns the saved path,
+        or ERROR with a list of problems to fix before calling again."""
+        problems = validate(markdown) if validate else []
+        if problems:
+            trace(role, f'save_study_pack("{filename}") -> rejected, {len(problems)} problem(s): {_shorten(problems[0], 80)}')
+            return "ERROR: not saved. Fix these problems and call save_study_pack again:\n- " + "\n- ".join(problems)
         try:
             path = save_study_pack(filename, markdown, output_dir)
         except ValueError as err:

@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from schemas import CheckResult, OutputFormatError, Quiz, QuizItem, Summary, extract_json, parse_model  # noqa: E402
+from schemas import CheckResult, DraftQuiz, OutputFormatError, Quiz, QuizItem, Summary, extract_json, parse_model  # noqa: E402
 from tools import (  # noqa: E402
     NotesIndex,
     make_save_study_pack_tool,
@@ -22,6 +22,7 @@ from tools import (  # noqa: E402
     sanitize_filename,
     save_study_pack,
     split_sentences,
+    study_pack_problems,
 )
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
@@ -127,6 +128,55 @@ class SaveStudyPackTests(unittest.TestCase):
         self.assertEqual(len(saved), 1)
 
 
+class StudyPackCheckTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.questions = [
+            QuizItem.model_validate(quiz_item()),
+            QuizItem.model_validate(quiz_item(
+                question="What is a chunk?", answer="C",
+                options=["A vector", "A database", "A piece of a document", "A reranker"],
+                supporting_quote="Chunk: a piece of a document that is embedded and retrieved as one unit.")),
+        ]
+
+    def render(self, swap_quotes: bool = False) -> str:
+        quiz = "\n\n".join(
+            f"### {i}. {q.question}\n\n" + "\n".join(f"- {l}) {o}" for l, o in zip("ABCD", q.options))
+            for i, q in enumerate(self.questions, 1))
+        quotes = [q.supporting_quote for q in self.questions]
+        if swap_quotes:
+            quotes.reverse()
+        key = "\n".join(f"{i}. **{q.answer}**: {q.correct_option}\n   > Source: \"{quote}\""
+                         for i, (q, quote) in enumerate(zip(self.questions, quotes), 1))
+        return f"# Study pack\n\n## Quiz\n\n{quiz}\n\n## Answer key\n\n{key}\n"
+
+    def test_faithful_pack_has_no_problems(self) -> None:
+        self.assertEqual(study_pack_problems(self.render(), self.questions), [])
+
+    def test_swapped_quotes_are_detected(self) -> None:
+        problems = study_pack_problems(self.render(swap_quotes=True), self.questions)
+        self.assertEqual(len(problems), 2)
+        self.assertTrue(all("own supporting quote" in p for p in problems))
+
+    def test_changed_option_and_missing_question_are_detected(self) -> None:
+        md = self.render().replace("A piece of a document", "A sentence").replace("What is a chunk?", "What is it?")
+        problems = study_pack_problems(md, self.questions)
+        self.assertTrue(any("question 2 text" in p for p in problems))
+
+    def test_wrong_letter_is_detected(self) -> None:
+        md = self.render().replace("2. **C**", "2. **B**")
+        self.assertEqual(study_pack_problems(md, self.questions), ["answer key entry 2 must give letter C"])
+
+    def test_save_tool_refuses_unfaithful_pack(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            saved: list[str] = []
+            save = make_save_study_pack_tool(saved, Path(tmp), validate=lambda md: study_pack_problems(md, self.questions))
+            result = asyncio.run(save.invoke(arguments={"filename": "x.md", "markdown": self.render(swap_quotes=True)}))
+            self.assertIn("ERROR: not saved", tool_text(result))
+            self.assertEqual(saved, [])
+            asyncio.run(save.invoke(arguments={"filename": "x.md", "markdown": self.render()}))
+            self.assertEqual(len(saved), 1)
+
+
 class SchemaTests(unittest.TestCase):
     def test_extract_json_from_fenced_and_chatty_text(self) -> None:
         self.assertEqual(extract_json('Sure!\n```json\n{"a": 1}\n```\nDone.'), {"a": 1})
@@ -155,6 +205,26 @@ class SchemaTests(unittest.TestCase):
     def test_bare_list_is_accepted_for_quiz(self) -> None:
         quiz = parse_model(json.dumps([quiz_item(), quiz_item(question="What is a chunk?")]), Quiz)
         self.assertEqual(len(quiz.questions), 2)
+
+    def test_draft_quiz_positions_are_balanced_and_deterministic(self) -> None:
+        drafts = {"questions": [
+            {"question": f"Question number {i}?", "correct_answer": f"right {i}",
+             "distractors": [f"wrong {i}a", f"wrong {i}b", f"wrong {i}c"], "supporting_quote": "Some quote here."}
+            for i in range(10)]}
+        draft = parse_model(json.dumps(drafts), DraftQuiz)
+        quiz = draft.to_quiz()
+        letters = [q.answer for q in quiz.questions]
+        self.assertEqual(sorted(letters.count(l) for l in "ABCD"), [2, 2, 3, 3])
+        for i, q in enumerate(quiz.questions):
+            self.assertEqual(q.correct_option, f"right {i}")
+            self.assertEqual(sorted(q.options), sorted([f"right {i}", f"wrong {i}a", f"wrong {i}b", f"wrong {i}c"]))
+        self.assertEqual(letters, [q.answer for q in draft.to_quiz().questions])
+
+    def test_draft_question_rejects_duplicate_answers(self) -> None:
+        bad = {"questions": [{"question": "What is X?", "correct_answer": "Y",
+                              "distractors": ["y", "Z", "W"], "supporting_quote": "X is Y."}]}
+        with self.assertRaises(OutputFormatError):
+            parse_model(json.dumps(bad), DraftQuiz)
 
     def test_check_result(self) -> None:
         data = {"verdicts": [{"number": 1, "verdict": "Verified", "reason": "quote found"},

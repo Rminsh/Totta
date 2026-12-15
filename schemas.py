@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import random
 import re
 from typing import Literal, TypeVar
 
@@ -60,6 +62,48 @@ class QuizItem(BaseModel):
 
 class Quiz(BaseModel):
     questions: list[QuizItem] = Field(min_length=1)
+
+
+class DraftQuestion(BaseModel):
+    """A question as written by the Quiz Maker: the correct answer and three wrong ones, unordered."""
+
+    question: str = Field(min_length=5)
+    correct_answer: str = Field(min_length=1)
+    distractors: list[str] = Field(min_length=3, max_length=3, description="Three plausible but wrong options.")
+    supporting_quote: str = Field(min_length=5)
+
+    @model_validator(mode="after")
+    def _all_options_distinct(self) -> "DraftQuestion":
+        options = [self.correct_answer.strip(), *(d.strip() for d in self.distractors)]
+        if any(not o for o in options):
+            raise ValueError("answers must not be empty")
+        if len({o.lower() for o in options}) != 4:
+            raise ValueError("the correct answer and the three distractors must all be different")
+        return self
+
+
+class DraftQuiz(BaseModel):
+    questions: list[DraftQuestion] = Field(min_length=1)
+
+    def to_quiz(self) -> Quiz:
+        """Place each correct answer at a balanced position (A-D used about equally).
+
+        Option order is presentation only; the Quiz Maker decides all content. LLMs strongly favour
+        some answer positions, which would let students guess, so positions are assigned here.
+        The order is deterministic for the same questions, so runs are reproducible.
+        """
+        seed = hashlib.sha256("".join(q.question for q in self.questions).encode()).hexdigest()
+        rng = random.Random(seed)
+        positions = [i % 4 for i in range(len(self.questions))]
+        rng.shuffle(positions)
+        items = []
+        for draft, pos in zip(self.questions, positions):
+            wrong = [d.strip() for d in draft.distractors]
+            rng.shuffle(wrong)
+            options = wrong[:pos] + [draft.correct_answer.strip()] + wrong[pos:]
+            items.append(QuizItem(question=draft.question.strip(), options=options,
+                                  answer=LETTERS[pos], supporting_quote=draft.supporting_quote.strip()))
+        return Quiz(questions=items)
 
 
 class Verdict(BaseModel):
