@@ -82,8 +82,17 @@ def load_settings(model: str | None = None, api_style: str | None = None) -> Set
 
 
 _START = time.perf_counter()
+_TRACE_ENABLED = True
+
+
+def set_trace(enabled: bool) -> None:
+    """Turn the run trace on or off (the evaluation runs several pipelines at once)."""
+    global _TRACE_ENABLED
+    _TRACE_ENABLED = enabled
 
 
 def trace(role: str, message: str) -> None:
     """Print one line of the run trace, e.g. '[  3.2s] Fact-Checker | search_notes(...)'."""
+    if not _TRACE_ENABLED:
+        return
     print(f"[{time.perf_counter() - _START:6.1f}s] {role:<12} | {message}", flush=True)
