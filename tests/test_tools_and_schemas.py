@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from schemas import CheckResult, DraftQuiz, OutputFormatError, Quiz, QuizItem, Summary, extract_json, parse_model  # noqa: E402
 from tools import (  # noqa: E402
     NotesIndex,
+    format_search_log,
     make_save_study_pack_tool,
     make_search_notes_tool,
     sanitize_filename,
@@ -76,6 +77,16 @@ class SearchNotesTests(unittest.TestCase):
         passages = [r["passage"] for r in self.index.search("chunk", top_k=5)]
         for a in passages:
             self.assertFalse(any(a != b and a in b for b in passages), "nested passages returned")
+
+    def test_search_calls_are_recorded_and_formatted(self) -> None:
+        calls: list[dict] = []
+        search = make_search_notes_tool(self.index, calls=calls)
+        for _ in range(2):  # a looping model repeats the same search
+            asyncio.run(search.invoke(arguments={"query": "cosine similarity", "top_k": 1}))
+        self.assertEqual(len(calls), 2)
+        log = format_search_log(calls)
+        self.assertEqual(log.count('Search: "cosine similarity"'), 1)
+        self.assertIn("score 100.0", log)
 
     def test_empty_query_returns_nothing(self) -> None:
         self.assertEqual(self.index.search("   "), [])

@@ -297,33 +297,38 @@ class AgentFactory:
         tools: Sequence[FunctionTool],
         check: Callable[[ModelT], None] | None = None,
         max_tool_calls: int | None = None,
+        evidence: Callable[[], str] | None = None,
     ) -> ModelT:
         """Run a tool-using agent and parse its final reply as `schema`.
 
-        Tool-using agents sometimes keep calling tools (or keep talking) and never write the final
-        JSON. Instead of starting over, the agent is asked once more in the same session, with tools
-        switched off, to give the final JSON based on the tool results it already has.
+        Tool-using models sometimes keep calling tools (or keep talking) and never write the final
+        JSON. In that case the same agent role is run once more WITHOUT tools, given the tool results
+        it already collected (`evidence()`) and its own earlier notes, and asked only for the final
+        JSON. The decision stays with the agent; it just cannot search again.
         """
 
         async def run(model: str) -> ModelT:
-            agent = self.build(spec, tools, model, max_tool_calls)
-            session = agent.create_session()
             started = time.perf_counter()
-            response = await agent.run(prompt, session=session)
+            response = await self.build(spec, tools, model, max_tool_calls).run(prompt)
             trace(spec.name, f"finished in {time.perf_counter() - started:.1f}s ({self.settings.model_label(model)})")
+            text = response.text or ""
             try:
-                return _parse(response.text or "", schema, check)
+                return _parse(text, schema, check)
             except ValueError as err:
                 problem = str(err)  # `err` is unbound after the except block
-                self.stats["tool_recoveries"] += 1
-                trace(spec.name, f"no usable final answer ({_short(problem, 80)}); asking for it without tools")
-            response = await agent.run(
-                f"Stop searching. Your reply could not be used: {problem}.\n"
-                "Using the search results you already have, reply now with ONLY the final JSON object "
-                "in the required format, with an entry for every question.",
-                session=session,
-                options={"tool_choice": "none"},  # type: ignore[arg-type]
+            self.stats["tool_recoveries"] += 1
+            trace(spec.name, f"no usable final answer ({_short(problem, 80)}); asking again with the collected evidence")
+            recovery_prompt = (
+                f"{prompt}\n\nYou already searched the notes. Searching is finished and no tools are available now.\n"
+                + (f"<search_results>\n{evidence()}\n</search_results>\n" if evidence else "")
+                + f"<your_earlier_notes>\n{_dedupe_lines(text, 3000)}\n</your_earlier_notes>\n"
+                f"Your earlier reply could not be used: {problem}.\n"
+                "Based on these search results, reply now with ONLY the final JSON object in the required "
+                "format, with an entry for every question."
             )
+            started = time.perf_counter()
+            response = await self.build(spec, (), model).run(recovery_prompt)
+            trace(spec.name, f"answered without tools in {time.perf_counter() - started:.1f}s")
             try:
                 return _parse(response.text or "", schema, check)
             except ValueError as err2:
@@ -367,6 +372,12 @@ def _parse(text: str, schema: type[ModelT], check: Callable[[ModelT], None] | No
     if check:
         check(result)
     return result
+
+
+def _dedupe_lines(text: str, limit: int) -> str:
+    """Drop repeated lines (looping models repeat themselves) and cap the length."""
+    lines = list(dict.fromkeys(line.strip() for line in text.splitlines() if line.strip()))
+    return "\n".join(lines)[:limit] or "(none)"
 
 
 def _short(text: str, limit: int = 120) -> str:

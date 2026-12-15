@@ -73,9 +73,10 @@ def _normalize(text: str) -> str:
 
 
 def make_search_notes_tool(
-    index: NotesIndex, role: str = "Fact-Checker", calls: list[str] | None = None
+    index: NotesIndex, role: str = "Fact-Checker", calls: list[dict[str, Any]] | None = None
 ) -> FunctionTool:
-    """Build the `search_notes` tool bound to one set of notes. Each query is appended to `calls`."""
+    """Build the `search_notes` tool bound to one set of notes. Each call (query and result) is
+    appended to `calls`."""
 
     def search_notes(
         query: Annotated[str, Field(description="Text to look for, e.g. the supporting quote or the correct answer.")],
@@ -84,10 +85,10 @@ def make_search_notes_tool(
         """Search the original lecture notes. Returns the best-matching passages with a similarity
         score from 0 to 100, and whether the query appears word-for-word in the notes. A high score
         means the words overlap; it does not prove the passage supports a claim."""
-        if calls is not None:
-            calls.append(query)
         results = index.search(query, top_k)
         verbatim = index.appears_verbatim(query)
+        if calls is not None:
+            calls.append({"query": query, "appears_verbatim": verbatim, "results": results})
         best = f"best={results[0]['score']}" if results else "no results"
         trace(role, f'search_notes("{_shorten(query)}", top_k={top_k}) -> {best}, verbatim={verbatim}')
         return {"query": query, "appears_verbatim": verbatim, "results": results}
@@ -195,6 +196,17 @@ def make_save_study_pack_tool(
         return f"Saved to {path}"
 
     return tool(save_study_pack_tool, name="save_study_pack")
+
+
+def format_search_log(calls: list[dict[str, Any]], max_chars: int = 12000) -> str:
+    """Readable record of search_notes calls (used when the Fact-Checker must answer without tools)."""
+    blocks = []
+    for call in calls:
+        lines = [f'Search: "{call["query"]}" (appears word for word in the notes: {call["appears_verbatim"]})']
+        lines += [f'  - score {r["score"]}: {r["passage"]}' for r in call["results"]]
+        blocks.append("\n".join(lines))
+    text = "\n".join(dict.fromkeys(blocks))  # drop identical repeated searches
+    return text[:max_chars]
 
 
 def _shorten(text: str, limit: int = 70) -> str:

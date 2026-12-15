@@ -35,7 +35,13 @@ from agents import (
 )
 from config import trace
 from schemas import CheckResult, DraftQuiz, QuizItem, Summary, Verdict
-from tools import NotesIndex, make_save_study_pack_tool, make_search_notes_tool, study_pack_problems
+from tools import (
+    NotesIndex,
+    format_search_log,
+    make_save_study_pack_tool,
+    make_search_notes_tool,
+    study_pack_problems,
+)
 
 Reviewer = Callable[[list[QuizItem], list[tuple[QuizItem, Verdict]]], "list[QuizItem] | None"]
 
@@ -96,7 +102,7 @@ async def fact_check(
     factory: AgentFactory, questions: list[QuizItem], index: NotesIndex
 ) -> tuple[list[QuizItem], list[tuple[QuizItem, Verdict]]]:
     """The Fact-Checker verifies every question with search_notes; returns (verified, rejected)."""
-    calls: list[str] = []
+    calls: list[dict[str, Any]] = []
     verdict_check = make_verdict_check(len(questions))
 
     def check(result: CheckResult) -> None:
@@ -112,6 +118,7 @@ async def fact_check(
     result = await factory.run_json_with_tools(
         FACT_CHECKER, fact_checker_prompt(questions), CheckResult, [tool], check,
         max_tool_calls=3 * len(questions),  # enough for a second search per question; stops endless loops
+        evidence=lambda: format_search_log(calls),
     )
 
     verified: list[QuizItem] = []

@@ -58,14 +58,17 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(result.verdicts[0].verdict, "verified")
         self.assertEqual(len(factory.log), 1)
 
-    def test_tool_agent_recovers_in_same_session_without_tools(self) -> None:
-        factory = FakeFactory(["All questions verified. All questions verified.", VALID_CHECK])
-        result = asyncio.run(factory.run_json_with_tools(FACT_CHECKER, "check", CheckResult, tools=[]))
+    def test_tool_agent_recovers_without_tools_using_evidence(self) -> None:
+        factory = FakeFactory(["All questions verified.\nAll questions verified.\nAll questions verified.", VALID_CHECK])
+        result = asyncio.run(factory.run_json_with_tools(
+            FACT_CHECKER, "check", CheckResult, tools=[], evidence=lambda: "Search: \"quote\"\n  - score 100: passage"))
         self.assertEqual(len(result.verdicts), 1)
-        first, second = factory.log
-        self.assertIs(first["session"], second["session"])
-        self.assertEqual(second["options"], {"tool_choice": "none"})
-        self.assertIn("no valid JSON", second["prompt"])
+        self.assertEqual(factory.stats["tool_recoveries"], 1)
+        recovery = factory.log[1]["prompt"]
+        self.assertIn("<search_results>", recovery)
+        self.assertIn("score 100: passage", recovery)
+        self.assertEqual(recovery.count("All questions verified."), 1)  # repeated lines removed
+        self.assertIn("no valid JSON", recovery)
 
     def test_tool_agent_fails_clearly_after_recovery_fails(self) -> None:
         factory = FakeFactory(["no json", "still no json"])
