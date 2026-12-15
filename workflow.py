@@ -109,7 +109,10 @@ async def fact_check(
 
     trace("Workflow", f"Sequential stage: Fact-Checker verifies {len(questions)} questions")
     tool = make_search_notes_tool(index, calls=calls)
-    result = await factory.run_json(FACT_CHECKER, fact_checker_prompt(questions), CheckResult, check, tools=[tool])
+    result = await factory.run_json_with_tools(
+        FACT_CHECKER, fact_checker_prompt(questions), CheckResult, [tool], check,
+        max_tool_calls=3 * len(questions),  # enough for a second search per question; stops endless loops
+    )
 
     verified: list[QuizItem] = []
     rejected: list[tuple[QuizItem, Verdict]] = []

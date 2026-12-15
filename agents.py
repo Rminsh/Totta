@@ -199,19 +199,31 @@ class AgentFactory:
         self.model = settings.model
         self._fallback_used = False
 
-    def _client(self, model: str) -> OpenAIChatClient | OpenAIChatCompletionClient:
-        if self.settings.api_style == "chat":
-            return OpenAIChatCompletionClient(model=model, api_key=self.settings.api_key, base_url=self.settings.base_url)
-        return OpenAIChatClient(model=model, api_key=self.settings.api_key, base_url=self.settings.base_url)
+    def _client(self, model: str, max_tool_calls: int | None = None) -> OpenAIChatClient | OpenAIChatCompletionClient:
+        cls = OpenAIChatCompletionClient if self.settings.api_style == "chat" else OpenAIChatClient
+        # When max_function_calls is reached, MAF stops running tools and makes the model answer in text.
+        limits = {"max_function_calls": max_tool_calls} if max_tool_calls else None
+        return cls(
+            model=model,
+            api_key=self.settings.api_key,
+            base_url=self.settings.base_url,
+            function_invocation_configuration=limits,  # type: ignore[arg-type]
+        )
 
-    def build(self, spec: AgentSpec, tools: Sequence[FunctionTool] = (), model: str | None = None) -> Agent:
+    def build(
+        self,
+        spec: AgentSpec,
+        tools: Sequence[FunctionTool] = (),
+        model: str | None = None,
+        max_tool_calls: int | None = None,
+    ) -> Agent:
         options: dict[str, Any] = {"temperature": spec.temperature}
         if self.settings.api_style == "responses":
             # Lehmus does not support previous_response_id; with store=False MAF sends the whole
             # conversation on every call instead of relying on server-side state.
             options["store"] = False
         return Agent(
-            client=self._client(model or self.model),
+            client=self._client(model or self.model, max_tool_calls),
             instructions=spec.instructions,
             name=spec.name,
             tools=list(tools) or None,
@@ -274,6 +286,49 @@ class AgentFactory:
                 f"The {spec.name} did not return valid output after one retry ({err}). "
                 "Try again, or use another model with --model."
             ) from err
+
+    async def run_json_with_tools(
+        self,
+        spec: AgentSpec,
+        prompt: str,
+        schema: type[ModelT],
+        tools: Sequence[FunctionTool],
+        check: Callable[[ModelT], None] | None = None,
+        max_tool_calls: int | None = None,
+    ) -> ModelT:
+        """Run a tool-using agent and parse its final reply as `schema`.
+
+        Tool-using agents sometimes keep calling tools (or keep talking) and never write the final
+        JSON. Instead of starting over, the agent is asked once more in the same session, with tools
+        switched off, to give the final JSON based on the tool results it already has.
+        """
+
+        async def run(model: str) -> ModelT:
+            agent = self.build(spec, tools, model, max_tool_calls)
+            session = agent.create_session()
+            started = time.perf_counter()
+            response = await agent.run(prompt, session=session)
+            trace(spec.name, f"finished in {time.perf_counter() - started:.1f}s ({self.settings.model_label(model)})")
+            try:
+                return _parse(response.text or "", schema, check)
+            except ValueError as err:
+                trace(spec.name, f"no usable final answer ({_short(str(err), 80)}); asking for it without tools")
+            response = await agent.run(
+                f"Stop searching. Your reply could not be used: {err}.\n"
+                "Using the search results you already have, reply now with ONLY the final JSON object "
+                "in the required format, with an entry for every question.",
+                session=session,
+                options={"tool_choice": "none"},  # type: ignore[arg-type]
+            )
+            try:
+                return _parse(response.text or "", schema, check)
+            except ValueError as err2:
+                raise AgentRunError(
+                    f"The {spec.name} did not return valid output after one retry ({err2}). "
+                    "Try again, or use another model with --model."
+                ) from err2
+
+        return await self.call(run)
 
     def _switch_to_fallback(self, failed_model: str) -> bool:
         fallback = self.settings.fallback_model
