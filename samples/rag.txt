@@ -1,0 +1,48 @@
+Lecture Notes: Retrieval-Augmented Generation (RAG)
+
+1. The problem RAG solves
+
+Large language models (LLMs) learn facts during training, but this knowledge has two limits. It is frozen at a training cutoff date, so the model does not know about newer events. It also does not include private data, such as a company's internal documents. When an LLM is asked about something it does not know, it may still produce a fluent but false answer. This is called hallucination.
+
+Retrieval-augmented generation (RAG) reduces this problem by giving the model relevant information at the moment it answers. Instead of relying only on what the model memorised, a RAG system first retrieves passages from an external knowledge source and then asks the model to answer using those passages. RAG was described in a 2020 paper by Lewis and colleagues at Facebook AI Research.
+
+2. The two phases of a RAG system
+
+A RAG system works in two phases: indexing and querying.
+
+The indexing phase happens before any user question arrives. Documents are loaded, cleaned and split into smaller pieces called chunks. Each chunk is converted into an embedding, which is a vector of numbers that represents the meaning of the text. The embeddings are stored in a vector database together with the original text.
+
+The querying phase happens for every user question. The question is converted into an embedding with the same embedding model that was used for the documents. The system then searches the vector database for the chunks whose embeddings are most similar to the question embedding. These chunks are inserted into the prompt as context, and the LLM generates an answer based on them.
+
+3. Chunking
+
+Chunking means splitting documents into pieces before embedding them. Chunk size is an important design choice. Small chunks are precise, but they may lose the surrounding context that is needed to understand them. Large chunks keep more context, but they can contain several topics, which makes the embedding less specific. A common approach is to use chunks of a few hundred tokens with an overlap of about 10 to 20 percent between neighbouring chunks, so that a sentence cut at a boundary still appears whole in one chunk.
+
+4. Embeddings and similarity search
+
+An embedding model maps text with similar meaning to vectors that are close to each other. The similarity between two vectors is usually measured with cosine similarity, which compares the angle between the vectors. A cosine similarity close to 1 means the texts are very similar in meaning.
+
+Searching every vector one by one is slow for large collections. Vector databases therefore use approximate nearest neighbour (ANN) algorithms, such as HNSW, which find very similar vectors quickly at the cost of occasionally missing the exact best match.
+
+5. Keyword search and hybrid search
+
+Embedding search is good at matching meaning, but it can miss exact terms such as product codes or names. Keyword search methods such as BM25 score documents by how often the query words appear in them. Hybrid search combines keyword search and embedding search to get the strengths of both.
+
+6. Reranking
+
+The first retrieval step is fast but not always precise. A reranker is a second model that takes the question and each retrieved chunk together and gives a more accurate relevance score. The system retrieves a larger set of candidates, for example 20 chunks, and the reranker keeps only the best few. Rerankers are usually cross-encoders, which are slower than embedding search but more accurate.
+
+7. Evaluating RAG
+
+A RAG system can fail in two places: retrieval and generation. Retrieval quality is measured with metrics such as recall at k, which checks whether the relevant chunk appears among the top k results. Generation quality is measured with faithfulness, also called groundedness, which checks whether every claim in the answer is supported by the retrieved context. A fully grounded answer contains no claims that are absent from the context.
+
+8. Limitations
+
+RAG does not remove hallucination completely. If retrieval returns the wrong chunks, the model may answer from irrelevant context or fall back on its own memory. Long contexts can also cause the "lost in the middle" effect, where the model pays less attention to information placed in the middle of the prompt. Finally, retrieved documents can contain hidden instructions, which makes RAG systems a target for indirect prompt injection.
+
+Key terms
+- Chunk: a piece of a document that is embedded and retrieved as one unit.
+- Embedding: a vector that represents the meaning of a text.
+- Vector database: a database that stores embeddings and supports similarity search.
+- Reranker: a model that re-scores retrieved chunks for relevance.
+- Faithfulness: the degree to which an answer is supported by the retrieved context.

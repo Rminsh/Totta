@@ -1,0 +1,136 @@
+"""Pydantic schemas for agent outputs, plus helpers to pull JSON out of free-form model text."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Literal, TypeVar
+
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+
+from config import MAX_KEY_POINTS, MIN_KEY_POINTS
+
+LETTERS = ("A", "B", "C", "D")
+
+
+class Summary(BaseModel):
+    summary: str = Field(min_length=20, description="A short summary of the notes (one paragraph).")
+    key_points: list[str] = Field(min_length=MIN_KEY_POINTS, max_length=MAX_KEY_POINTS)
+
+    @field_validator("key_points")
+    @classmethod
+    def _non_empty_points(cls, points: list[str]) -> list[str]:
+        points = [p.strip() for p in points]
+        if any(not p for p in points):
+            raise ValueError("key points must not be empty")
+        return points
+
+
+class QuizItem(BaseModel):
+    question: str = Field(min_length=5)
+    options: list[str] = Field(min_length=4, max_length=4, description="Exactly four answer options, A-D.")
+    answer: Literal["A", "B", "C", "D"] = Field(description="Letter of the single correct option.")
+    supporting_quote: str = Field(min_length=5, description="Verbatim sentence from the notes supporting the answer.")
+
+    @field_validator("answer", mode="before")
+    @classmethod
+    def _normalize_letter(cls, value: object) -> object:
+        # Models sometimes answer "b", "B)", or "Option B".
+        if isinstance(value, str):
+            match = re.search(r"\b([A-Da-d])\b", value.strip())
+            if match:
+                return match.group(1).upper()
+        return value
+
+    @field_validator("options")
+    @classmethod
+    def _distinct_options(cls, options: list[str]) -> list[str]:
+        # Strip any "A) " / "B. " prefixes the model added itself.
+        cleaned = [re.sub(r"^\s*[A-Da-d][\).:]\s+", "", o).strip() for o in options]
+        if any(not o for o in cleaned):
+            raise ValueError("options must not be empty")
+        if len({o.lower() for o in cleaned}) != 4:
+            raise ValueError("the four options must be different")
+        return cleaned
+
+    @property
+    def correct_option(self) -> str:
+        return self.options[LETTERS.index(self.answer)]
+
+
+class Quiz(BaseModel):
+    questions: list[QuizItem] = Field(min_length=1)
+
+
+class Verdict(BaseModel):
+    number: int = Field(ge=1, description="1-based question number as given to the Fact-Checker.")
+    verdict: Literal["verified", "rejected"]
+    reason: str = Field(min_length=3)
+
+    @field_validator("verdict", mode="before")
+    @classmethod
+    def _lower(cls, value: object) -> object:
+        return value.strip().lower() if isinstance(value, str) else value
+
+
+class CheckResult(BaseModel):
+    verdicts: list[Verdict] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _unique_numbers(self) -> "CheckResult":
+        numbers = [v.number for v in self.verdicts]
+        if len(numbers) != len(set(numbers)):
+            raise ValueError("each question number must have exactly one verdict")
+        return self
+
+
+# --- JSON extraction ---------------------------------------------------------------------------
+
+ModelT = TypeVar("ModelT", bound=BaseModel)
+
+
+class OutputFormatError(ValueError):
+    """The model's text could not be turned into the expected schema."""
+
+
+def extract_json(text: str) -> object:
+    """Return the first JSON object or array found in `text`.
+
+    Handles ```json fences, leading prose ("Here is the quiz: {...}") and trailing comments.
+    """
+    if not text or not text.strip():
+        raise OutputFormatError("the response was empty")
+
+    candidates: list[str] = [m.group(1) for m in re.finditer(r"```(?:json)?\s*(.*?)```", text, re.S)]
+    candidates.append(text)
+
+    decoder = json.JSONDecoder()
+    for candidate in candidates:
+        for start, char in enumerate(candidate):
+            if char in "{[":
+                try:
+                    value, _ = decoder.raw_decode(candidate, start)
+                    return value
+                except json.JSONDecodeError:
+                    continue
+    raise OutputFormatError("no valid JSON object was found in the response")
+
+
+def parse_model(text: str, model: type[ModelT]) -> ModelT:
+    """Extract JSON from `text` and validate it against `model`.
+
+    A bare list is accepted for single-list models (e.g. `[...]` for Quiz.questions).
+    Raises OutputFormatError with a message suitable to send back to the model for a retry.
+    """
+    data = extract_json(text)
+    if isinstance(data, list):
+        list_fields = [name for name, f in model.model_fields.items() if getattr(f.annotation, "__origin__", None) is list]
+        if len(list_fields) == 1:
+            data = {list_fields[0]: data}
+    try:
+        return model.model_validate(data)
+    except ValidationError as err:
+        problems = "; ".join(
+            f"{'.'.join(str(p) for p in e['loc']) or '(root)'}: {e['msg']}" for e in err.errors()[:8]
+        )
+        raise OutputFormatError(f"the JSON did not match the required schema: {problems}") from err

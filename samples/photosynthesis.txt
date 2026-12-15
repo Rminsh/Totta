@@ -1,0 +1,38 @@
+Lecture Notes: Photosynthesis
+
+1. Overview
+
+Photosynthesis is the process in which plants, algae and some bacteria convert light energy into chemical energy. The chemical energy is stored in sugar molecules, mainly glucose. Photosynthesis is the main source of the oxygen in Earth's atmosphere and the starting point of almost every food chain.
+
+The overall equation of photosynthesis is: six molecules of carbon dioxide plus six molecules of water, using light energy, produce one molecule of glucose and six molecules of oxygen. In symbols: 6 CO2 + 6 H2O + light -> C6H12O6 + 6 O2.
+
+2. Where photosynthesis happens
+
+In plants, photosynthesis takes place in chloroplasts, which are found mostly in the cells of the leaves. A chloroplast is surrounded by a double membrane. Inside it are stacks of flat, disc-shaped sacs called thylakoids. A stack of thylakoids is called a granum. The fluid that surrounds the thylakoids is called the stroma.
+
+The green pigment chlorophyll is located in the thylakoid membranes. Chlorophyll absorbs mainly red and blue light and reflects green light, which is why leaves look green. Carbon dioxide enters the leaf through small pores called stomata, which are mostly on the underside of the leaf. Water reaches the leaves from the roots through tissue called xylem.
+
+3. Stage one: the light-dependent reactions
+
+The light-dependent reactions take place in the thylakoid membranes and need light. Light energy is absorbed by chlorophyll in two groups of pigments called photosystem II and photosystem I.
+
+The absorbed energy is used to split water molecules. This splitting of water is called photolysis, and it releases oxygen as a by-product. The oxygen that plants release into the air therefore comes from water, not from carbon dioxide.
+
+Electrons from the split water move along an electron transport chain. This movement pumps hydrogen ions into the thylakoid, and the flow of these ions back out through the enzyme ATP synthase produces ATP. At the end of the chain, the electrons are used to make NADPH. ATP and NADPH carry energy to the second stage.
+
+4. Stage two: the Calvin cycle
+
+The Calvin cycle takes place in the stroma. It does not use light directly, so it is sometimes called the light-independent reactions. However, it depends on the ATP and NADPH made in the first stage, so in practice it runs during the day.
+
+The Calvin cycle has three main steps. In carbon fixation, the enzyme RuBisCO attaches carbon dioxide to a five-carbon sugar called RuBP. In reduction, ATP and NADPH are used to turn the products into a three-carbon sugar called G3P. In regeneration, most of the G3P is used to rebuild RuBP so the cycle can continue. The remaining G3P is used to build glucose and other organic molecules. RuBisCO is often described as the most abundant protein on Earth.
+
+5. Factors that limit the rate of photosynthesis
+
+The rate of photosynthesis depends on light intensity, carbon dioxide concentration and temperature. Increasing light intensity or carbon dioxide raises the rate until another factor becomes limiting. Temperature affects the enzymes of the Calvin cycle: the rate increases up to an optimum, which is around 25 to 35 degrees Celsius for many plants, and falls at higher temperatures as the enzymes stop working properly. The factor that is in the shortest supply is called the limiting factor.
+
+Key terms
+- Chloroplast: the organelle where photosynthesis happens.
+- Thylakoid: a membrane sac where the light-dependent reactions take place.
+- Stroma: the fluid inside the chloroplast where the Calvin cycle takes place.
+- Photolysis: the splitting of water by light energy, which releases oxygen.
+- RuBisCO: the enzyme that fixes carbon dioxide in the Calvin cycle.

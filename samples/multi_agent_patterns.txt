@@ -1,0 +1,47 @@
+Lecture Notes: Multi-Agent Orchestration Patterns
+
+1. Why use more than one agent?
+
+An AI agent is a program that uses a large language model (LLM) to decide which actions to take in order to reach a goal. A single agent can handle simple tasks, but it struggles when a task needs many different skills or a very long context. Splitting the work between several specialised agents has three main benefits. First, each agent gets a short, focused set of instructions, which makes its behaviour easier to predict. Second, each agent only sees the context it needs, so the context window is used more efficiently. Third, agents can be tested, replaced and improved one at a time.
+
+The cost of a multi-agent system is extra coordination. Every hand-off between agents adds latency, uses more tokens, and creates a new place where information can be lost. The way agents are connected is called the orchestration pattern. Choosing the right pattern is a design decision that should follow from the structure of the task.
+
+2. Sequential pattern
+
+In the sequential pattern, agents run one after another in a fixed order. The output of one agent becomes the input of the next agent, like an assembly line. A typical example is a document pipeline in which one agent drafts a text, a second agent edits it, and a third agent translates it.
+
+The sequential pattern is easy to understand and easy to debug, because each step can be inspected on its own. Its main weakness is that the total runtime is the sum of all steps. An error in an early step also flows into every later step. The sequential pattern fits tasks where each step depends on the result of the previous one.
+
+3. Concurrent pattern
+
+In the concurrent pattern, several agents work on the same input at the same time. This is also called fan-out and fan-in: the input is sent out to all agents (fan-out), and their results are collected and combined at the end (fan-in). An aggregator combines the results, for example by merging them or by voting.
+
+The concurrent pattern reduces total runtime when the subtasks are independent of each other. It is also useful for getting several different perspectives on the same problem, such as a security review, a style review and a performance review of the same code. The concurrent pattern does not work well when one agent needs the output of another agent.
+
+4. Group chat pattern
+
+In the group chat pattern, several agents share one conversation thread. A chat manager decides which agent speaks next. The manager can follow a fixed round-robin order, or it can use an LLM to pick the most suitable speaker. Group chat is a good fit for brainstorming and for maker-checker loops, in which one agent creates something and another agent reviews it until it is accepted.
+
+Group chat conversations can become long and expensive. The designer should set a maximum number of rounds so that the discussion always terminates.
+
+5. Handoff pattern
+
+In the handoff pattern, an agent can transfer full control of the task to another agent that is better suited for it. Only one agent is active at a time. Customer support is the classic example: a triage agent identifies the topic of a request and hands the customer over to a billing agent or a technical support agent. The handoff pattern is useful when the right specialist is not known in advance and must be chosen during the conversation.
+
+6. Magentic pattern
+
+The magentic pattern is designed for open-ended, complex problems. A manager agent builds and updates a task ledger, which is a plan listing the goals, facts and open questions. The manager assigns subtasks to specialised agents, tracks progress, and revises the plan when a step fails. This pattern is the most flexible of the five, but it is also the hardest to predict and the most expensive to run.
+
+7. Combining patterns
+
+Real systems often combine patterns. For example, two agents can run concurrently to produce independent drafts, and a sequential stage can then review and merge them. A good rule of thumb is to use the simplest pattern that solves the problem and to add complexity only when there is a clear benefit.
+
+8. Human in the loop
+
+A human in the loop is a person who reviews or approves the work of the agents at a chosen point in the workflow. Human review is most valuable before an irreversible action, such as sending an email, making a payment or publishing content. It adds safety but also slows the system down, so it should be placed where mistakes would be most costly.
+
+Key terms
+- Orchestration pattern: the way control and data flow between agents.
+- Fan-out / fan-in: sending one input to many agents and then combining their outputs.
+- Aggregator: the component that combines the outputs of concurrent agents.
+- Task ledger: the plan that a manager agent maintains in the magentic pattern.
