@@ -1,0 +1,16 @@
+# Totta: agent table
+
+Content for the agent table slide (`AI Engineering - Agents.pptx`). One row per agent; all agents are
+Microsoft Agent Framework `Agent`s on the same OpenAI-compatible model (default Qwen3.8 27B, fallback
+Gemma4 31B).
+
+| Agent | Purpose/responsibility | Inputs | Success/stop criteria | Capabilities: tools, skills, MCP | External knowledge (e.g., RAG)? | Memory? | Guardrails? |
+|---|---|---|---|---|---|---|---|
+| **Summarizer** | Write a one-paragraph summary and 5–8 key points of the lecture notes, using only the notes | The lecture notes (in `<notes>` tags) | Reply parses as valid `Summary` JSON (summary + 5–8 key points); one retry with the validation error, then a clear failure | None (text generation only) | No; only the notes in its prompt | None; stateless, one call per run | Notes treated as data (injection rule); "notes only, no outside knowledge" instruction; Pydantic schema validation; temperature 0.5 |
+| **Quiz Maker** | Write 10 multiple-choice questions, each with one correct answer, three distractors and a verbatim supporting quote from the notes | The lecture notes (in `<notes>` tags); runs in parallel with the Summarizer | Valid `DraftQuiz` JSON with exactly 10 questions and 4 distinct answers each; one retry, then a clear failure | None (text generation only) | No; only the notes in its prompt | None; stateless | Notes treated as data; must cite a verbatim quote for every answer; schema validation (4 distinct options, exactly 10 questions); answer positions balanced by code |
+| **Fact-Checker** | Verify every question against the original notes and give each a `verified` / `rejected` verdict with a reason | The 10 questions (question, options, marked answer, supporting quote); the notes only through its tool | Exactly one verdict for every question number, and at least one `search_notes` call per question; otherwise one retry, then a clear failure | Tool: `search_notes(query, top_k)` (fuzzy search over sentences and 2-sentence windows of the notes, returns passages, scores and a verbatim flag) | Yes: retrieval over the user's notes via `search_notes` (lexical RAG with rapidfuzz, no embeddings) | Short-term only: tool calls and results within its single run | Verdict is an LLM judgment on the retrieved passage, not a score threshold; instructed that "a high score is not proof" and to reject near-misses; questions treated as data; temperature 0.2 |
+| **Editor** | Assemble the final Markdown study pack from the summary and the approved questions, then save it | Summary, key points and the human-approved questions (JSON); target filename; footer text | `save_study_pack` succeeded (file saved); one retry if it did not save, then a clear failure | Tool: `save_study_pack(filename, markdown)` | No | Short-term only: tool calls within its single run | Tool writes only inside `output/` (strips directories, rejects `..`, forces `.md`); tool refuses a pack that does not reproduce every approved question, option, answer letter and quote exactly, so the Editor must fix it; "copy exactly, add nothing" instruction |
+
+**Human in the loop** (not an agent): between the Fact-Checker and the Editor, the user sees the
+verified questions and the rejected ones with reasons, and can accept all, remove questions by number,
+or cancel. `--auto-approve` skips this step.
