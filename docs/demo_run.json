@@ -1,0 +1,405 @@
+{
+  "recorded": "2026-12-16 02:29",
+  "model": "Qwen3.8 27B (Qwen3.8-27B)",
+  "source_name": "rag.txt",
+  "notes": "Lecture Notes: Retrieval-Augmented Generation (RAG)\n\n1. The problem RAG solves\n\nLarge language models (LLMs) learn facts during training, but this knowledge has two limits. It is frozen at a training cutoff date, so the model does not know about newer events. It also does not include private data, such as a company's internal documents. When an LLM is asked about something it does not know, it may still produce a fluent but false answer. This is called hallucination.\n\nRetrieval-augmented generation (RAG) reduces this problem by giving the model relevant information at the moment it answers. Instead of relying only on what the model memorised, a RAG system first retrieves passages from an external knowledge source and then asks the model to answer using those passages. RAG was described in a 2020 paper by Lewis and colleagues at Facebook AI Research.\n\n2. The two phases of a RAG system\n\nA RAG system works in two phases: indexing and querying.\n\nThe indexing phase happens before any user question arrives. Documents are loaded, cleaned and split into smaller pieces called chunks. Each chunk is converted into an embedding, which is a vector of numbers that represents the meaning of the text. The embeddings are stored in a vector database together with the original text.\n\nThe querying phase happens for every user question. The question is converted into an embedding with the same embedding model that was used for the documents. The system then searches the vector database for the chunks whose embeddings are most similar to the question embedding. These chunks are inserted into the prompt as context, and the LLM generates an answer based on them.\n\n3. Chunking\n\nChunking means splitting documents into pieces before embedding them. Chunk size is an important design choice. Small chunks are precise, but they may lose the surrounding context that is needed to understand them. Large chunks keep more context, but they can contain several topics, which makes the embedding less specific. A common approach is to use chunks of a few hundred tokens with an overlap of about 10 to 20 percent between neighbouring chunks, so that a sentence cut at a boundary still appears whole in one chunk.\n\n4. Embeddings and similarity search\n\nAn embedding model maps text with similar meaning to vectors that are close to each other. The similarity between two vectors is usually measured with cosine similarity, which compares the angle between the vectors. A cosine similarity close to 1 means the texts are very similar in meaning.\n\nSearching every vector one by one is slow for large collections. Vector databases therefore use approximate nearest neighbour (ANN) algorithms, such as HNSW, which find very similar vectors quickly at the cost of occasionally missing the exact best match.\n\n5. Keyword search and hybrid search\n\nEmbedding search is good at matching meaning, but it can miss exact terms such as product codes or names. Keyword search methods such as BM25 score documents by how often the query words appear in them. Hybrid search combines keyword search and embedding search to get the strengths of both.\n\n6. Reranking\n\nThe first retrieval step is fast but not always precise. A reranker is a second model that takes the question and each retrieved chunk together and gives a more accurate relevance score. The system retrieves a larger set of candidates, for example 20 chunks, and the reranker keeps only the best few. Rerankers are usually cross-encoders, which are slower than embedding search but more accurate.\n\n7. Evaluating RAG\n\nA RAG system can fail in two places: retrieval and generation. Retrieval quality is measured with metrics such as recall at k, which checks whether the relevant chunk appears among the top k results. Generation quality is measured with faithfulness, also called groundedness, which checks whether every claim in the answer is supported by the retrieved context. A fully grounded answer contains no claims that are absent from the context.\n\n8. Limitations\n\nRAG does not remove hallucination completely. If retrieval returns the wrong chunks, the model may answer from irrelevant context or fall back on its own memory. Long contexts can also cause the \"lost in the middle\" effect, where the model pays less attention to information placed in the middle of the prompt. Finally, retrieved documents can contain hidden instructions, which makes RAG systems a target for indirect prompt injection.\n\nKey terms\n- Chunk: a piece of a document that is embedded and retrieved as one unit.\n- Embedding: a vector that represents the meaning of a text.\n- Vector database: a database that stores embeddings and supports similarity search.\n- Reranker: a model that re-scores retrieved chunks for relevance.\n- Faithfulness: the degree to which an answer is supported by the retrieved context.\n",
+  "summary": {
+    "summary": "These lecture notes explain Retrieval-Augmented Generation (RAG), a technique that mitigates LLM hallucinations by retrieving external context before generating answers. The system operates in two phases: indexing, where documents are chunked and embedded into a vector database, and querying, where user questions are matched to similar embeddings. The notes detail critical components such as chunking strategies, similarity search using cosine similarity and ANN algorithms, and hybrid search methods. Additionally, they cover the use of rerankers to improve precision and metrics for evaluating both retrieval and generation quality. Finally, the limitations of RAG are discussed, including persistent hallucination risks, the 'lost in the middle' effect, and vulnerability to prompt injection.",
+    "key_points": [
+      "RAG reduces hallucination by retrieving relevant passages from external sources to augment the LLM's prompt rather than relying solely on memorized training data.",
+      "The indexing phase involves splitting documents into chunks, converting them into embeddings, and storing them in a vector database for later retrieval.",
+      "Chunk size is a critical design choice where smaller chunks offer precision but risk losing context, while larger chunks preserve context but may reduce embedding specificity.",
+      "Similarity search typically uses cosine similarity to measure the angle between vectors, with approximate nearest neighbour (ANN) algorithms like HNSW used to speed up searches in large collections.",
+      "Hybrid search combines embedding-based semantic matching with keyword search methods like BM25 to capture both meaning and exact terms effectively.",
+      "Rerankers, often cross-encoders, are used after initial retrieval to re-score and filter candidates for higher relevance, trading speed for accuracy.",
+      "RAG performance is evaluated using retrieval metrics like recall at k and generation metrics like faithfulness, which ensures all answer claims are supported by the retrieved context.",
+      "RAG systems face limitations including the 'lost in the middle' attention issue, potential for hallucination if retrieval fails, and security risks from indirect prompt injection in retrieved documents."
+    ]
+  },
+  "questions": [
+    {
+      "question": "According to the notes, what is the primary reason a Large Language Model (LLM) might produce a fluent but false answer?",
+      "options": [
+        "The vector database returns chunks that are too large to fit into the prompt context.",
+        "The model fails to convert the user's question into a vector embedding correctly.",
+        "The embedding model maps text with similar meaning to vectors that are far apart.",
+        "The model is asked about something it does not know due to frozen knowledge or missing private data."
+      ],
+      "answer": "D",
+      "supporting_quote": "When an LLM is asked about something it does not know, it may still produce a fluent but false answer."
+    },
+    {
+      "question": "In the indexing phase of a RAG system, what happens to documents before they are stored in the vector database?",
+      "options": [
+        "They are encrypted and stored in a relational database for secure retrieval.",
+        "They are reranked by a cross-encoder to ensure only the most relevant chunks are kept.",
+        "They are loaded, cleaned, split into chunks, and converted into embeddings.",
+        "They are indexed using keyword search methods like BM25 to score word frequency."
+      ],
+      "answer": "C",
+      "supporting_quote": "Documents are loaded, cleaned and split into smaller pieces called chunks."
+    },
+    {
+      "question": "What is a disadvantage of using large chunks during the chunking process?",
+      "options": [
+        "They lose the surrounding context needed to understand the text.",
+        "They can contain several topics, which makes the embedding less specific.",
+        "They increase the likelihood of the 'lost in the middle' effect during generation.",
+        "They require more computational power to generate the vector embeddings."
+      ],
+      "answer": "B",
+      "supporting_quote": "Large chunks keep more context, but they can contain several topics, which makes the embedding less specific."
+    },
+    {
+      "question": "How is the similarity between two vectors usually measured in the context of RAG?",
+      "options": [
+        "By comparing the angle between the vectors using cosine similarity.",
+        "By counting the number of overlapping words in the original text chunks.",
+        "By calculating the Euclidean distance between the vector coordinates.",
+        "By checking if the vectors are identical in every dimension."
+      ],
+      "answer": "A",
+      "supporting_quote": "The similarity between two vectors is usually measured with cosine similarity, which compares the angle between the vectors."
+    },
+    {
+      "question": "Why do vector databases use approximate nearest neighbour (ANN) algorithms like HNSW?",
+      "options": [
+        "To convert the vector embeddings back into their original text format for display.",
+        "To ensure that every single vector in the database is searched one by one for accuracy.",
+        "To find very similar vectors quickly, accepting the risk of occasionally missing the exact best match.",
+        "To reduce the size of the embeddings stored in the database to save memory."
+      ],
+      "answer": "C",
+      "supporting_quote": "Vector databases therefore use approximate nearest neighbour (ANN) algorithms, such as HNSW, which find very similar vectors quickly at the cost of occasionally missing the exact best match."
+    },
+    {
+      "question": "What is the main purpose of hybrid search in a RAG system?",
+      "options": [
+        "To increase the chunk size to include more context in the prompt.",
+        "To combine keyword search and embedding search to get the strengths of both.",
+        "To replace embedding search entirely with keyword search for better speed.",
+        "To merge multiple user questions into a single query for the LLM."
+      ],
+      "answer": "B",
+      "supporting_quote": "Hybrid search combines keyword search and embedding search to get the strengths of both."
+    },
+    {
+      "question": "What type of model is typically used as a reranker in a RAG system?",
+      "options": [
+        "A keyword search algorithm like BM25 that scores word frequency.",
+        "A cross-encoder, which is slower than embedding search but more accurate.",
+        "A large language model that generates the final answer directly.",
+        "A bi-encoder, which is faster but less accurate than embedding search."
+      ],
+      "answer": "B",
+      "supporting_quote": "Rerankers are usually cross-encoders, which are slower than embedding search but more accurate."
+    },
+    {
+      "question": "What does the metric 'recall at k' measure in the evaluation of a RAG system?",
+      "options": [
+        "Whether the relevant chunk appears among the top k results.",
+        "The speed at which the vector database retrieves the chunks.",
+        "Whether every claim in the answer is supported by the retrieved context.",
+        "The degree to which the answer is free from hallucinations."
+      ],
+      "answer": "A",
+      "supporting_quote": "Retrieval quality is measured with metrics such as recall at k, which checks whether the relevant chunk appears among the top k results."
+    },
+    {
+      "question": "What is the 'lost in the middle' effect mentioned in the limitations of RAG?",
+      "options": [
+        "The user's question is lost due to a network error during the querying phase.",
+        "The embedding model loses the meaning of the text during vectorization.",
+        "The model fails to retrieve any chunks from the vector database.",
+        "The model pays less attention to information placed in the middle of the prompt."
+      ],
+      "answer": "D",
+      "supporting_quote": "Long contexts can also cause the \"lost in the middle\" effect, where the model pays less attention to information placed in the middle of the prompt."
+    },
+    {
+      "question": "According to the notes, what security risk is associated with retrieved documents in RAG systems?",
+      "options": [
+        "They can contain hidden instructions, making the system a target for indirect prompt injection.",
+        "They can alter the embedding model's weights permanently.",
+        "They can be encrypted in a way that prevents the LLM from reading them.",
+        "They can cause the vector database to crash due to excessive data volume."
+      ],
+      "answer": "A",
+      "supporting_quote": "Finally, retrieved documents can contain hidden instructions, which makes RAG systems a target for indirect prompt injection."
+    }
+  ],
+  "verified": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+  ],
+  "rejected": [],
+  "trace_generate": [
+    [
+      0.0,
+      "Workflow",
+      "Concurrent stage: Summarizer and Quiz Maker started in parallel (Qwen3.8 27B (Qwen3.8-27B))"
+    ],
+    [
+      7.8,
+      "Summarizer",
+      "finished in 7.8s"
+    ],
+    [
+      21.0,
+      "Quiz Maker",
+      "finished in 20.9s"
+    ],
+    [
+      21.0,
+      "Workflow",
+      "Sequential stage: Fact-Checker verifies 10 questions"
+    ],
+    [
+      25.1,
+      "Fact-Checker",
+      "search_notes(\"When an LLM is asked about something it does not know, it may still...\", top_k=3) -> best=100.0, verbatim=True"
+    ],
+    [
+      25.1,
+      "Fact-Checker",
+      "search_notes(\"Documents are loaded, cleaned and split into smaller pieces called ...\", top_k=3) -> best=100.0, verbatim=True"
+    ],
+    [
+      25.1,
+      "Fact-Checker",
+      "search_notes(\"Large chunks keep more context, but they can contain several topics...\", top_k=3) -> best=100.0, verbatim=True"
+    ],
+    [
+      25.1,
+      "Fact-Checker",
+      "search_notes(\"The similarity between two vectors is usually measured with cosine ...\", top_k=3) -> best=100.0, verbatim=True"
+    ],
+    [
+      25.1,
+      "Fact-Checker",
+      "search_notes(\"Vector databases therefore use approximate nearest neighbour (ANN) ...\", top_k=3) -> best=100.0, verbatim=True"
+    ],
+    [
+      29.3,
+      "Fact-Checker",
+      "search_notes(\"Hybrid search combines keyword search and embedding search to get t...\", top_k=3) -> best=100.0, verbatim=True"
+    ],
+    [
+      29.3,
+      "Fact-Checker",
+      "search_notes(\"Rerankers are usually cross-encoders, which are slower than embeddi...\", top_k=3) -> best=100.0, verbatim=True"
+    ],
+    [
+      29.3,
+      "Fact-Checker",
+      "search_notes(\"Retrieval quality is measured with metrics such as recall at k, whi...\", top_k=3) -> best=100.0, verbatim=True"
+    ],
+    [
+      29.3,
+      "Fact-Checker",
+      "search_notes(\"Long contexts can also cause the \"lost in the middle\" effect, where...\", top_k=3) -> best=100.0, verbatim=True"
+    ],
+    [
+      29.3,
+      "Fact-Checker",
+      "search_notes(\"Finally, retrieved documents can contain hidden instructions, which...\", top_k=3) -> best=100.0, verbatim=True"
+    ],
+    [
+      31.5,
+      "Fact-Checker",
+      "search_notes(\"frozen knowledge cutoff date missing private data LLM does not know\", top_k=3) -> best=80.4, verbatim=False"
+    ],
+    [
+      31.5,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=3) -> best=77.1, verbatim=False"
+    ],
+    [
+      33.3,
+      "Fact-Checker",
+      "search_notes(\"indexing phase happens before any user question arrives documents l...\", top_k=2) -> best=96.5, verbatim=False"
+    ],
+    [
+      35.0,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      36.8,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      38.5,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      40.2,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      42.1,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      43.9,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      45.9,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      47.8,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      49.8,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      51.8,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      54.0,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      56.0,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      58.1,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      60.2,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      62.4,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      64.7,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      66.9,
+      "Fact-Checker",
+      "search_notes(\"indexing phase documents loaded cleaned split chunks converted into...\", top_k=2) -> best=73.8, verbatim=False"
+    ],
+    [
+      69.2,
+      "Fact-Checker",
+      "finished in 48.2s (Qwen3.8 27B (Qwen3.8-27B))"
+    ],
+    [
+      69.2,
+      "Fact-Checker",
+      "no usable final answer (no valid JSON object was found in the response); asking again with the collected evidence"
+    ],
+    [
+      75.5,
+      "Fact-Checker",
+      "answered without tools in 6.3s"
+    ],
+    [
+      75.5,
+      "Fact-Checker",
+      "Q1: VERIFIED - The notes state that LLM knowledge is frozen at a cutoff date and lacks private data, a..."
+    ],
+    [
+      75.5,
+      "Fact-Checker",
+      "Q2: VERIFIED - The notes describe the indexing phase as loading, cleaning, and splitting documents int..."
+    ],
+    [
+      75.5,
+      "Fact-Checker",
+      "Q3: VERIFIED - The notes explicitly state that large chunks can contain several topics, which makes th..."
+    ],
+    [
+      75.5,
+      "Fact-Checker",
+      "Q4: VERIFIED - The notes state that similarity between vectors is usually measured with cosine similar..."
+    ],
+    [
+      75.5,
+      "Fact-Checker",
+      "Q5: VERIFIED - The notes explain that vector databases use ANN algorithms like HNSW to find very simil..."
+    ],
+    [
+      75.5,
+      "Fact-Checker",
+      "Q6: VERIFIED - The notes state that hybrid search combines keyword search and embedding search to get ..."
+    ],
+    [
+      75.5,
+      "Fact-Checker",
+      "Q7: VERIFIED - The notes state that rerankers are usually cross-encoders, which are slower than embedd..."
+    ],
+    [
+      75.5,
+      "Fact-Checker",
+      "Q8: VERIFIED - The notes define recall at k as a metric that checks whether the relevant chunk appears..."
+    ],
+    [
+      75.5,
+      "Fact-Checker",
+      "Q9: VERIFIED - The notes describe the 'lost in the middle' effect as the model paying less attention t..."
+    ],
+    [
+      75.5,
+      "Fact-Checker",
+      "Q10: VERIFIED - The notes state that retrieved documents can contain hidden instructions, making RAG sy..."
+    ],
+    [
+      75.5,
+      "Fact-Checker",
+      "10 verified, 0 rejected (30 searches)"
+    ]
+  ],
+  "trace_edit": [
+    [
+      0.0,
+      "Workflow",
+      "Sequential stage: Editor assembles 10 approved questions"
+    ],
+    [
+      24.6,
+      "Editor",
+      "save_study_pack(\"rag_study_pack.md\", 8863 chars) -> output/rag_study_pack.md"
+    ],
+    [
+      25.7,
+      "Editor",
+      "finished in 25.7s (Qwen3.8 27B (Qwen3.8-27B))"
+    ]
+  ],
+  "pack_name": "rag_study_pack.md",
+  "pack_markdown": "# Study pack: Retrieval-Augmented Generation (RAG)\n\n## Summary\n\nThese lecture notes explain Retrieval-Augmented Generation (RAG), a technique that mitigates LLM hallucinations by retrieving external context before generating answers. The system operates in two phases: indexing, where documents are chunked and embedded into a vector database, and querying, where user questions are matched to similar embeddings. The notes detail critical components such as chunking strategies, similarity search using cosine similarity and ANN algorithms, and hybrid search methods. Additionally, they cover the use of rerankers to improve precision and metrics for evaluating both retrieval and generation quality. Finally, the limitations of RAG are discussed, including persistent hallucination risks, the 'lost in the middle' effect, and vulnerability to prompt injection.\n\n## Key points\n\n- RAG reduces hallucination by retrieving relevant passages from external sources to augment the LLM's prompt rather than relying solely on memorized training data.\n- The indexing phase involves splitting documents into chunks, converting them into embeddings, and storing them in a vector database for later retrieval.\n- Chunk size is a critical design choice where smaller chunks offer precision but risk losing context, while larger chunks preserve context but may reduce embedding specificity.\n- Similarity search typically uses cosine similarity to measure the angle between vectors, with approximate nearest neighbour (ANN) algorithms like HNSW used to speed up searches in large collections.\n- Hybrid search combines embedding-based semantic matching with keyword search methods like BM25 to capture both meaning and exact terms effectively.\n- Rerankers, often cross-encoders, are used after initial retrieval to re-score and filter candidates for higher relevance, trading speed for accuracy.\n- RAG performance is evaluated using retrieval metrics like recall at k and generation metrics like faithfulness, which ensures all answer claims are supported by the retrieved context.\n- RAG systems face limitations including the 'lost in the middle' attention issue, potential for hallucination if retrieval fails, and security risks from indirect prompt injection in retrieved documents.\n\n## Quiz\n\n### 1. According to the notes, what is the primary reason a Large Language Model (LLM) might produce a fluent but false answer?\n\n- A) The vector database returns chunks that are too large to fit into the prompt context.\n- B) The model fails to convert the user's question into a vector embedding correctly.\n- C) The embedding model maps text with similar meaning to vectors that are far apart.\n- D) The model is asked about something it does not know due to frozen knowledge or missing private data.\n\n### 2. In the indexing phase of a RAG system, what happens to documents before they are stored in the vector database?\n\n- A) They are encrypted and stored in a relational database for secure retrieval.\n- B) They are reranked by a cross-encoder to ensure only the most relevant chunks are kept.\n- C) They are loaded, cleaned, split into chunks, and converted into embeddings.\n- D) They are indexed using keyword search methods like BM25 to score word frequency.\n\n### 3. What is a disadvantage of using large chunks during the chunking process?\n\n- A) They lose the surrounding context needed to understand the text.\n- B) They can contain several topics, which makes the embedding less specific.\n- C) They increase the likelihood of the 'lost in the middle' effect during generation.\n- D) They require more computational power to generate the vector embeddings.\n\n### 4. How is the similarity between two vectors usually measured in the context of RAG?\n\n- A) By comparing the angle between the vectors using cosine similarity.\n- B) By counting the number of overlapping words in the original text chunks.\n- C) By calculating the Euclidean distance between the vector coordinates.\n- D) By checking if the vectors are identical in every dimension.\n\n### 5. Why do vector databases use approximate nearest neighbour (ANN) algorithms like HNSW?\n\n- A) To convert the vector embeddings back into their original text format for display.\n- B) To ensure that every single vector in the database is searched one by one for accuracy.\n- C) To find very similar vectors quickly, accepting the risk of occasionally missing the exact best match.\n- D) To reduce the size of the embeddings stored in the database to save memory.\n\n### 6. What is the main purpose of hybrid search in a RAG system?\n\n- A) To increase the chunk size to include more context in the prompt.\n- B) To combine keyword search and embedding search to get the strengths of both.\n- C) To replace embedding search entirely with keyword search for better speed.\n- D) To merge multiple user questions into a single query for the LLM.\n\n### 7. What type of model is typically used as a reranker in a RAG system?\n\n- A) A keyword search algorithm like BM25 that scores word frequency.\n- B) A cross-encoder, which is slower than embedding search but more accurate.\n- C) A large language model that generates the final answer directly.\n- D) A bi-encoder, which is faster but less accurate than embedding search.\n\n### 8. What does the metric 'recall at k' measure in the evaluation of a RAG system?\n\n- A) Whether the relevant chunk appears among the top k results.\n- B) The speed at which the vector database retrieves the chunks.\n- C) Whether every claim in the answer is supported by the retrieved context.\n- D) The degree to which the answer is free from hallucinations.\n\n### 9. What is the 'lost in the middle' effect mentioned in the limitations of RAG?\n\n- A) The user's question is lost due to a network error during the querying phase.\n- B) The embedding model loses the meaning of the text during vectorization.\n- C) The model fails to retrieve any chunks from the vector database.\n- D) The model pays less attention to information placed in the middle of the prompt.\n\n### 10. According to the notes, what security risk is associated with retrieved documents in RAG systems?\n\n- A) They can contain hidden instructions, making the system a target for indirect prompt injection.\n- B) They can alter the embedding model's weights permanently.\n- C) They can be encrypted in a way that prevents the LLM from reading them.\n- D) They can cause the vector database to crash due to excessive data volume.\n\n## Answer key\n\n1. **D**: The model is asked about something it does not know due to frozen knowledge or missing private data.\n   > Source: \"When an LLM is asked about something it does not know, it may still produce a fluent but false answer.\"\n\n2. **C**: They are loaded, cleaned, split into chunks, and converted into embeddings.\n   > Source: \"Documents are loaded, cleaned and split into smaller pieces called chunks.\"\n\n3. **B**: They can contain several topics, which makes the embedding less specific.\n   > Source: \"Large chunks keep more context, but they can contain several topics, which makes the embedding less specific.\"\n\n4. **A**: By comparing the angle between the vectors using cosine similarity.\n   > Source: \"The similarity between two vectors is usually measured with cosine similarity, which compares the angle between the vectors.\"\n\n5. **C**: To find very similar vectors quickly, accepting the risk of occasionally missing the exact best match.\n   > Source: \"Vector databases therefore use approximate nearest neighbour (ANN) algorithms, such as HNSW, which find very similar vectors quickly at the cost of occasionally missing the exact best match.\"\n\n6. **B**: To combine keyword search and embedding search to get the strengths of both.\n   > Source: \"Hybrid search combines keyword search and embedding search to get the strengths of both.\"\n\n7. **B**: A cross-encoder, which is slower than embedding search but more accurate.\n   > Source: \"Rerankers are usually cross-encoders, which are slower than embedding search but more accurate.\"\n\n8. **A**: Whether the relevant chunk appears among the top k results.\n   > Source: \"Retrieval quality is measured with metrics such as recall at k, which checks whether the relevant chunk appears among the top k results.\"\n\n9. **D**: The model pays less attention to information placed in the middle of the prompt.\n   > Source: \"Long contexts can also cause the \\\"lost in the middle\\\" effect, where the model pays less attention to information placed in the middle of the prompt.\"\n\n10. **A**: They can contain hidden instructions, making the system a target for indirect prompt injection.\n   > Source: \"Finally, retrieved documents can contain hidden instructions, which makes RAG systems a target for indirect prompt injection.\"\n\n---\n\n*Generated by Totta from rag.txt. Every quiz question was checked against the source notes: 10 of 10 verified. The summary is not fact-checked.*\n"
+}

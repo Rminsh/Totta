@@ -143,6 +143,28 @@ The study pack (`output/rag_study_pack.md`) looks like this:
    > Source: "When an LLM is asked about something it does not know, it may still produce a fluent but false answer."
 ```
 
+## Web UI
+
+A simple web page for demos, using the same agents and workflow as the CLI:
+
+```bash
+streamlit run app.py                 # live runs (needs the API, i.e. the VPN for Lehmus)
+streamlit run app.py -- --replay     # replays a recorded run; no API, VPN or API key needed
+```
+
+Pick a sample, upload a `.txt` / `.md` file, or paste notes, and click **Generate study pack**. The
+agent trace (parallel Summarizer and Quiz Maker, every `search_notes` call, every verdict) is shown
+live. Then review the quiz: every verified question has a checkbox (all ticked by default) and shows
+the correct answer and its source sentence; rejected questions and the Fact-Checker's reasons are in
+an expander. **Create study pack** runs the Editor, shows the result and offers a download. As in the
+CLI, only the final study pack is written to disk (`output/`); uploaded notes stay in memory.
+
+![Totta web UI: summary, key points and the quiz review with the source of every answer](docs/screenshot.png)
+
+**Replay mode** shows a real run recorded from `samples/rag.txt` (`docs/demo_run.json`), faster than
+real time, so the UI can be shown without access to the API. Record a new one with
+`python scripts/record_demo.py`.
+
 ## Sample notes
 
 `samples/` contains notes written for this project (original text, no copyrighted material):
@@ -179,16 +201,19 @@ Put your own notes in `samples/private/`; that folder is git-ignored.
 ## Development
 
 ```bash
-python -m unittest discover -s tests       # offline tests for tools and schemas (no API needed)
+python -m unittest discover -s tests       # offline tests: tools, schemas, retries, web UI replay (no API needed)
 python scripts/check_api.py                # which API features and models work with your endpoint
 python scripts/try_agents.py               # run each agent on its own, with one planted false question
 python eval/evaluate.py                    # evaluation (writes eval/results.md)
+python scripts/check_web_ui.py             # drive the web UI through full runs (Streamlit AppTest)
+python scripts/record_demo.py              # record docs/demo_run.json for the web UI replay mode
 ```
 
 Project layout:
 
 ```
 main.py       CLI entry point and human review
+app.py        web UI (Streamlit)
 workflow.py   orchestration (Concurrent + Sequential)
 agents.py     agent instructions, agent factory, retries and model fallback
 tools.py      search_notes and save_study_pack

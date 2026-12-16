@@ -46,7 +46,7 @@ def check(sample: str) -> bool:
             problems.append(f"pack has {n_questions} questions, expected {len(keep) - 1} after review")
 
     status = "PASS" if not problems else "FAIL"
-    print(f"{status} {sample}: {len(keep)} verified, pack saved to {at.session_state['pack_path'] if pack else '-'} "
+    print(f"{status} {sample}: {len(keep)} verified, pack saved to {'output/' + at.session_state['pack_name'] if pack else '-'} "
           f"({time.perf_counter() - started:.0f}s)")
     for problem in problems:
         print(f"   - {problem}")

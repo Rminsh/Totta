@@ -1,13 +1,17 @@
 """Totta web UI (Streamlit): the same agents and workflow as the CLI, in the browser.
 
 Run:  streamlit run app.py
+      streamlit run app.py -- --replay    (replays docs/demo_run.json; no API or VPN needed)
 The CLI (`python main.py`) remains the primary interface; this page is meant for demos.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
+import sys
 import time
 import traceback
 from collections.abc import Awaitable, Callable
@@ -25,10 +29,13 @@ from config import (
     load_settings,
     remove_trace_listener,
 )
-from schemas import LETTERS, QuizItem
+from schemas import LETTERS, QuizItem, Summary, Verdict
 from workflow import StudyPackResult, edit_and_save, generate_and_check, prepare_notes
 
 SAMPLES_DIR = PROJECT_ROOT / "samples"
+DEMO_FILE = PROJECT_ROOT / "docs" / "demo_run.json"
+REPLAY = "--replay" in sys.argv[1:]
+REPLAY_SPEED = float(os.getenv("TOTTA_REPLAY_SPEED", "8"))  # how much faster than the recorded run
 logger = logging.getLogger("totta.app")
 logging.getLogger("agent_framework").setLevel(logging.ERROR)
 
@@ -69,10 +76,10 @@ def run_stage(
             while not task.done():
                 if len(lines) != shown:
                     shown = len(lines)
-                    box.code("\n".join(lines), language=None)
+                    box.code("\n".join(lines), language=None, wrap_lines=True)
                 if stage["label"] != label_shown:
                     label_shown = stage["label"]
-                    status.update(label=label_shown)
+                    status.update(label=label_shown, expanded=True)
                 await asyncio.sleep(0.3)
 
         async def main() -> Any:
@@ -94,7 +101,7 @@ def run_stage(
         finally:
             remove_trace_listener(listener)
 
-        box.code("\n".join(lines) or "(no trace)", language=None)
+        box.code("\n".join(lines) or "(no trace)", language=None, wrap_lines=True)
         seconds = time.perf_counter() - started
         if error:
             status.update(label=f"{label}: failed after {seconds:.0f} s", state="error", expanded=True)
@@ -108,10 +115,44 @@ def run_stage(
     return result
 
 
+@st.cache_data
+def load_demo() -> dict[str, Any]:
+    return json.loads(DEMO_FILE.read_text(encoding="utf-8"))
+
+
+def demo_result(demo: dict[str, Any]) -> StudyPackResult:
+    """Rebuild the recorded generate-and-check result."""
+    questions = [QuizItem.model_validate(q) for q in demo["questions"]]
+    return StudyPackResult(
+        summary=Summary.model_validate(demo["summary"]),
+        questions=questions,
+        verified=[questions[i] for i in demo["verified"]],
+        rejected=[(questions[r["index"]], Verdict.model_validate(r["verdict"])) for r in demo["rejected"]],
+    )
+
+
+def replay_stage(label: str, events: list[list[Any]], trace_key: str) -> None:
+    """Show a recorded trace in a status box, faster than real time (REPLAY_SPEED, default 8x)."""
+    lines: list[str] = []
+    with st.status(f"{label} (replay)", expanded=True) as status:
+        box = st.empty()
+        previous = 0.0
+        for seconds, role, message in events:
+            time.sleep(min(seconds - previous, 4.0) / REPLAY_SPEED)
+            previous = seconds
+            lines.append(f"{seconds:6.1f}s  {role:<12} | {message}")
+            box.code("\n".join(lines), language=None, wrap_lines=True)
+            if role == "Workflow":
+                status.update(label=f"{message} (replay)", expanded=True)
+        took = events[-1][0] if events else 0
+        status.update(label=f"{label}: done in {took:.0f} s (recorded run)", state="complete", expanded=False)
+    st.session_state[trace_key] = lines
+
+
 def show_saved_trace(title: str, key: str) -> None:
     if st.session_state.get(key):
         with st.expander(title):
-            st.code("\n".join(st.session_state[key]), language=None)
+            st.code("\n".join(st.session_state[key]), language=None, wrap_lines=True)
 
 
 def show_question(q: QuizItem) -> None:
@@ -132,47 +173,81 @@ st.markdown(
     "*Totta* is Finnish for *true*."
 )
 
-try:
-    settings = load_settings()
-except ConfigError as err:
-    st.error(str(err))
-    st.stop()
-
-with st.sidebar:
-    st.header("Settings")
-    models = list(KNOWN_MODELS)
-    if settings.model not in models:
-        models.insert(0, settings.model)
-    model = st.selectbox(
-        "Model", models, index=models.index(settings.model), format_func=settings.model_label, key="model"
-    )
-    st.caption(
-        f"API: `{settings.base_url}` ({settings.api_style}). The API key is read from `.env`. "
-        "If the model is unavailable, Totta switches to the fallback model automatically."
-    )
-    st.caption("Lehmus AI only works from the University network or VPN.")
-
-source_kind = st.radio("Notes", ["Sample notes", "Upload a file", "Paste text"], horizontal=True, key="source_kind")
-notes_text, source_name = "", ""
-if source_kind == "Sample notes":
-    files = sample_files()
-    chosen = st.selectbox("Sample", files, format_func=lambda p: p.name, key="sample")
-    if chosen:
-        notes_text, source_name = chosen.read_text(encoding="utf-8"), chosen.name
-        with st.expander("Show notes"):
-            st.text(notes_text)
-elif source_kind == "Upload a file":
-    upload = st.file_uploader("Lecture notes (.txt or .md)", type=["txt", "md"], key="upload")
-    if upload is not None:
-        try:
-            notes_text, source_name = upload.getvalue().decode("utf-8"), upload.name
-        except UnicodeDecodeError:
-            st.error(f"{upload.name} is not a UTF-8 text file. Save your notes as plain text (.txt).")
+if REPLAY:
+    if not DEMO_FILE.is_file():
+        st.error("Replay mode needs docs/demo_run.json. Record it with: python scripts/record_demo.py")
+        st.stop()
+    demo = load_demo()
+    with st.sidebar:
+        st.header("Replay mode")
+        st.info(
+            f"Showing a recorded run ({demo['model']}, {demo['recorded']}). No API calls are made, "
+            "so no VPN or API key is needed."
+        )
+        st.caption("Run `streamlit run app.py` without `--replay` for live runs.")
+    st.info(f"Replay of a real run on `samples/{demo['source_name']}`.")
+    with st.expander("Show notes"):
+        st.text(demo["notes"])
+    source_kind = "Replay"
+    notes_text, source_name = demo["notes"], demo["source_name"]
+    model = ""
 else:
-    notes_text = st.text_area("Paste your lecture notes", height=220, key="pasted")
-    source_name = "pasted_notes.txt"
+    try:
+        settings = load_settings()
+    except ConfigError as err:
+        st.error(str(err))
+        st.stop()
+
+def live_input(settings: Any) -> tuple[str, str, str, str]:
+    """Sidebar settings and the notes input for live runs. Returns (kind, notes, source name, model)."""
+    with st.sidebar:
+        st.header("Settings")
+        models = list(KNOWN_MODELS)
+        if settings.model not in models:
+            models.insert(0, settings.model)
+        model = st.selectbox(
+            "Model", models, index=models.index(settings.model), format_func=settings.model_label, key="model"
+        )
+        st.caption(
+            f"API: `{settings.base_url}` ({settings.api_style}). The API key is read from `.env`. "
+            "If the model is unavailable, Totta switches to the fallback model automatically."
+        )
+        st.caption("Lehmus AI only works from the University network or VPN.")
+
+    source_kind = st.radio("Notes", ["Sample notes", "Upload a file", "Paste text"], horizontal=True, key="source_kind")
+    notes_text, source_name = "", ""
+    if source_kind == "Sample notes":
+        files = sample_files()
+        chosen = st.selectbox("Sample", files, format_func=lambda p: p.name, key="sample")
+        if chosen:
+            notes_text, source_name = chosen.read_text(encoding="utf-8"), chosen.name
+            with st.expander("Show notes"):
+                st.text(notes_text)
+    elif source_kind == "Upload a file":
+        upload = st.file_uploader("Lecture notes (.txt or .md)", type=["txt", "md"], key="upload")
+        if upload is not None:
+            try:
+                notes_text, source_name = upload.getvalue().decode("utf-8"), upload.name
+            except UnicodeDecodeError:
+                st.error(f"{upload.name} is not a UTF-8 text file. Save your notes as plain text (.txt).")
+    else:
+        notes_text = st.text_area("Paste your lecture notes", height=220, key="pasted")
+        source_name = "pasted_notes.txt"
+    return source_kind, notes_text, source_name, model
+
+
+if not REPLAY:
+    source_kind, notes_text, source_name, model = live_input(settings)
 
 if st.button("Generate study pack", type="primary", key="generate"):
+    for key in ("result", "pack_markdown", "pack_name", "pack_saved", "trace_edit"):
+        st.session_state.pop(key, None)
+    if REPLAY:
+        replay_stage("Generating and fact-checking", demo["trace_generate"], "trace_generate")
+        st.session_state.update(
+            result=demo_result(demo), source_name=demo["source_name"], run_id=st.session_state.get("run_id", 0) + 1
+        )
+        st.rerun()
     try:
         label = "The pasted text" if source_kind == "Paste text" else (source_name or "The notes")
         notes, warning = prepare_notes(notes_text, label)
@@ -181,8 +256,6 @@ if st.button("Generate study pack", type="primary", key="generate"):
         st.stop()
     if warning:
         st.warning(f"Warning: {warning}")
-    for key in ("result", "pack_markdown", "pack_path", "trace_edit"):
-        st.session_state.pop(key, None)
     factory = AgentFactory(load_settings(model=model))
     result = run_stage(
         "Generating and fact-checking", factory, lambda: generate_and_check(factory, notes), "trace_generate"
@@ -226,14 +299,21 @@ if result is not None and result.summary is not None:
     approved = [q for n, q in enumerate(result.verified, start=1) if st.session_state.get(f"keep_{run_id}_{n}", True)]
     st.write(f"**{len(approved)}** question(s) selected.")
     if st.button("Create study pack", type="primary", key="create", disabled=not approved):
+        if REPLAY:
+            replay_stage("Editor: writing the study pack", demo["trace_edit"], "trace_edit")
+            st.session_state.update(pack_markdown=demo["pack_markdown"], pack_name=demo["pack_name"], pack_saved=False)
+            st.rerun()
         factory: AgentFactory = st.session_state["factory"]
         name = st.session_state["source_name"]
         done = run_stage(
             "Editor: writing the study pack", factory, lambda: edit_and_save(factory, result, approved, name), "trace_edit"
         )
         if done is not None and done.saved_path:
-            st.session_state["pack_path"] = done.saved_path
-            st.session_state["pack_markdown"] = Path(done.saved_path).read_text(encoding="utf-8")
+            st.session_state.update(
+                pack_markdown=Path(done.saved_path).read_text(encoding="utf-8"),
+                pack_name=Path(done.saved_path).name,
+                pack_saved=True,
+            )
             st.rerun()
     else:
         show_saved_trace("Agent trace: Editor", "trace_edit")
@@ -242,11 +322,17 @@ if result is not None and result.summary is not None:
 # --- Page: output ------------------------------------------------------------------------------
 
 if st.session_state.get("pack_markdown"):
-    path = Path(st.session_state["pack_path"])
+    name = st.session_state["pack_name"]
     st.divider()
-    st.success(f"Study pack saved to `output/{path.name}`")
+    if st.session_state.get("pack_saved"):
+        st.success(f"Study pack saved to `output/{name}`")
+    else:
+        st.info(
+            "Replay: this is the study pack from the recorded run, with all recorded questions, and it is not "
+            "saved. In a live run the Editor includes only the questions you keep."
+        )
     st.download_button(
-        "Download study pack (.md)", st.session_state["pack_markdown"], file_name=path.name,
+        "Download study pack (.md)", st.session_state["pack_markdown"], file_name=name,
         mime="text/markdown", key="download",
     )
     with st.container(border=True):
