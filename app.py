@@ -8,6 +8,7 @@ The CLI (`python main.py`) remains the primary interface; this page is meant for
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import os
@@ -39,7 +40,7 @@ REPLAY_SPEED = float(os.getenv("TOTTA_REPLAY_SPEED", "8"))  # how much faster th
 logger = logging.getLogger("totta.app")
 logging.getLogger("agent_framework").setLevel(logging.ERROR)
 
-st.set_page_config(page_title="Totta: verified study packs", page_icon="✅", layout="centered")
+st.set_page_config(page_title="Totta: verified study packs", page_icon="✔", layout="centered")
 
 
 # --- Helpers -----------------------------------------------------------------------------------
@@ -155,22 +156,134 @@ def show_saved_trace(title: str, key: str) -> None:
             st.code("\n".join(st.session_state[key]), language=None, wrap_lines=True)
 
 
+STYLE = """
+<style>
+:root {
+  --totta-ink: #16302A; --totta-spruce: #1D6A4E; --totta-muted: #5A6A64;
+  --totta-mist: #EBF0EC; --totta-line: #D3DCD6; --totta-mark: #D9F2A9; --totta-brick: #A23D2C;
+}
+.totta-hero { margin: 0.5rem 0 1.75rem; }
+.totta-hero .word {
+  font-family: "Bricolage Grotesque", sans-serif; font-weight: 800; font-size: 4.25rem;
+  line-height: 0.95; letter-spacing: -0.035em; color: var(--totta-ink); margin: 0;
+}
+.totta-hero .word .tick { color: var(--totta-spruce); }
+.totta-hero .entry { color: var(--totta-muted); font-size: 1.05rem; margin: 0.35rem 0 1rem; }
+.totta-hero .lede { font-size: 1.15rem; line-height: 1.55; max-width: 36rem; margin: 0; }
+
+.totta-step { display: flex; align-items: center; gap: 0.75rem; margin: 2rem 0 0.25rem; }
+.totta-step .n {
+  font-family: "Bricolage Grotesque", sans-serif; font-weight: 700; font-size: 1rem;
+  width: 1.9rem; height: 1.9rem; border-radius: 50%; flex: none; display: grid; place-items: center;
+  border: 2px solid var(--totta-spruce); color: var(--totta-spruce); box-sizing: border-box;
+}
+.totta-step.done .n { background: var(--totta-spruce); color: #fff; }
+.totta-step h3 {
+  font-family: "Bricolage Grotesque", sans-serif; font-weight: 650; font-size: 1.6rem;
+  letter-spacing: -0.015em; margin: 0; padding: 0; color: var(--totta-ink);
+}
+.totta-hint { color: var(--totta-muted); margin: 0.15rem 0 0.5rem 2.65rem; max-width: 36rem; }
+
+.totta-tally { display: flex; gap: 6px; margin: 0.25rem 0 0.4rem; }
+.totta-tally span { flex: 1; height: 0.55rem; border-radius: 2px; background: var(--totta-spruce); }
+.totta-tally span.no { background: repeating-linear-gradient(135deg, var(--totta-brick) 0 3px, #F3DDD8 3px 6px); }
+.totta-tally-caption { color: var(--totta-muted); font-size: 0.95rem; margin: 0; }
+
+.totta-summary { font-size: 1.1rem; line-height: 1.6; max-width: 40rem; margin: 0 0 0.5rem; }
+.totta-points { margin: 0; padding-left: 1.2rem; }
+.totta-points li { margin: 0.3rem 0; line-height: 1.5; }
+.totta-points li::marker { color: var(--totta-spruce); }
+
+/* The only checkboxes on the page are the review questions: give the question more weight than its options. */
+[data-testid="stCheckbox"] label p { font-size: 1.05rem; line-height: 1.45; }
+.totta-options { list-style: none; margin: 0 0 0.9rem; padding: 0 0 0 1.75rem; }
+.totta-options li { display: flex; gap: 0.6rem; padding: 0.2rem 0; line-height: 1.45; color: var(--totta-muted); }
+.totta-options .l { font-weight: 700; width: 1.1rem; flex: none; }
+.totta-options li.right { color: var(--totta-ink); font-weight: 700; }
+.totta-options li.right .l { color: var(--totta-spruce); }
+.totta-options li.right .ok { margin-left: auto; padding-left: 1rem; font-size: 0.85rem; font-weight: 400; color: var(--totta-spruce); }
+
+.totta-evidence { margin: 0 0 0 1.75rem; padding: 0.7rem 0.9rem; background: var(--totta-mist); border-radius: 4px; }
+.totta-evidence .from { display: block; color: var(--totta-muted); font-size: 0.85rem; margin-bottom: 0.25rem; }
+.totta-evidence mark {
+  color: inherit; padding: 0.1em 0.15em; line-height: 1.75;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  background: linear-gradient(176deg, transparent 8%, var(--totta-mark) 10%, var(--totta-mark) 88%, transparent 92%);
+}
+
+.totta-rejected { margin: 0.25rem 0 1.1rem; padding-left: 0.9rem; border-left: 3px solid var(--totta-brick); }
+.totta-rejected p { margin: 0 0 0.2rem; }
+.totta-rejected .why { color: var(--totta-brick); }
+.totta-rejected .marked { color: var(--totta-muted); font-size: 0.95rem; }
+
+@media (max-width: 640px) {
+  .totta-hero .word { font-size: 3.1rem; }
+  .totta-hint, .totta-options, .totta-evidence { margin-left: 0; padding-left: 0; }
+  .totta-evidence { padding-left: 0.9rem; }
+}
+</style>
+"""
+
+
+def esc(text: object) -> str:
+    """Escape model output and notes before they go into HTML."""
+    return html.escape(str(text), quote=True)
+
+
+def step(number: int, title: str, hint: str = "", done: bool = False) -> None:
+    """A numbered step heading: the page is a sequence (notes, generate, review, study pack)."""
+    st.html(
+        f'<div class="totta-step{" done" if done else ""}"><span class="n">{number}</span>'
+        f"<h3>{esc(title)}</h3></div>" + (f'<p class="totta-hint">{esc(hint)}</p>' if hint else "")
+    )
+
+
+def show_tally(result: StudyPackResult) -> None:
+    """One mark per generated question: solid when verified, hatched when rejected."""
+    rejected = {id(q) for q, _ in result.rejected}
+    marks = "".join(
+        f'<span class="no" title="Rejected: {esc(q.question)}"></span>' if id(q) in rejected
+        else f'<span title="Verified: {esc(q.question)}"></span>'
+        for q in result.questions
+    )
+    caption = f"The Fact-Checker found {len(result.verified)} of {len(result.questions)} questions in your notes" + (
+        f" and rejected {len(result.rejected)}." if result.rejected else "."
+    )
+    st.html(f'<div class="totta-tally" aria-hidden="true">{marks}</div><p class="totta-tally-caption">{caption}</p>')
+
+
 def show_question(q: QuizItem) -> None:
-    for letter, option in zip(LETTERS, q.options):
-        if letter == q.answer:
-            st.markdown(f"✅ **{letter}) {option}**")
-        else:
-            st.markdown(f"◻️ {letter}) {option}")
-    st.caption(f'Source in your notes: "{q.supporting_quote}"')
+    options = "".join(
+        f'<li class="right"><span class="l">{letter}</span><span>{esc(option)}</span><span class="ok">correct</span></li>'
+        if letter == q.answer
+        else f'<li><span class="l">{letter}</span><span>{esc(option)}</span></li>'
+        for letter, option in zip(LETTERS, q.options)
+    )
+    st.html(
+        f'<ul class="totta-options">{options}</ul>'
+        f'<blockquote class="totta-evidence"><span class="from">From your notes</span>'
+        f"<mark>{esc(q.supporting_quote)}</mark></blockquote>"
+    )
+
+
+def show_rejected(q: QuizItem, verdict: Verdict) -> None:
+    st.html(
+        f'<div class="totta-rejected"><p><strong>{esc(q.question)}</strong></p>'
+        f'<p class="marked">Marked answer: {esc(q.answer)}) {esc(q.correct_option)}</p>'
+        f'<p class="why">{esc(verdict.reason)}</p></div>'
+    )
 
 
 # --- Page: input -------------------------------------------------------------------------------
 
-st.title("Totta")
-st.markdown(
-    "Turn lecture notes into a **summary** and a **10-question quiz**. Every question is "
-    "**verified against your notes** by a Fact-Checker agent before you see it. "
-    "*Totta* is Finnish for *true*."
+st.html(STYLE)
+st.html(
+    '<header class="totta-hero">'
+    '<p class="word">totta<span class="tick">.</span></p>'
+    '<p class="entry"><i>Finnish:</i> true</p>'
+    '<p class="lede">Turn lecture notes into a summary and a 10-question quiz. A Fact-Checker agent looks up '
+    "every question in your notes, and only the ones it can back up reach you.</p>"
+    "</header>"
 )
 
 if REPLAY:
@@ -180,12 +293,12 @@ if REPLAY:
     demo = load_demo()
     with st.sidebar:
         st.header("Replay mode")
-        st.info(
+        st.markdown(
             f"Showing a recorded run ({demo['model']}, {demo['recorded']}). No API calls are made, "
             "so no VPN or API key is needed."
         )
         st.caption("Run `streamlit run app.py` without `--replay` for live runs.")
-    st.info(f"Replay of a real run on `samples/{demo['source_name']}`.")
+    step(1, "Choose your notes", f"Replay of a real run on samples/{demo['source_name']}.")
     with st.expander("Show notes"):
         st.text(demo["notes"])
     source_kind = "Replay"
@@ -214,11 +327,16 @@ def live_input(settings: Any) -> tuple[str, str, str, str]:
         )
         st.caption("Lehmus AI only works from the University network or VPN.")
 
-    source_kind = st.radio("Notes", ["Sample notes", "Upload a file", "Paste text"], horizontal=True, key="source_kind")
+    step(1, "Choose your notes", "A sample, your own .txt or .md file, or pasted text. Only the study pack is saved.")
+    source_kind = st.radio(
+        "Notes", ["Sample notes", "Upload a file", "Paste text"], horizontal=True, key="source_kind",
+        label_visibility="collapsed",
+    )
     notes_text, source_name = "", ""
     if source_kind == "Sample notes":
         files = sample_files()
-        chosen = st.selectbox("Sample", files, format_func=lambda p: p.name, key="sample")
+        default = next((i for i, f in enumerate(files) if f.name == "rag.txt"), 0)
+        chosen = st.selectbox("Sample", files, index=default, format_func=lambda p: p.name, key="sample")
         if chosen:
             notes_text, source_name = chosen.read_text(encoding="utf-8"), chosen.name
             with st.expander("Show notes"):
@@ -239,6 +357,12 @@ def live_input(settings: Any) -> tuple[str, str, str, str]:
 if not REPLAY:
     source_kind, notes_text, source_name, model = live_input(settings)
 
+step(
+    2, "Generate and check",
+    "The Summarizer and Quiz Maker work in parallel, then the Fact-Checker searches your notes for every "
+    "question. This usually takes one to two minutes.",
+    done=st.session_state.get("result") is not None,
+)
 if st.button("Generate study pack", type="primary", key="generate"):
     for key in ("result", "pack_markdown", "pack_name", "pack_saved", "trace_edit"):
         st.session_state.pop(key, None)
@@ -273,17 +397,15 @@ else:
 
 result: StudyPackResult | None = st.session_state.get("result")
 if result is not None and result.summary is not None:
-    st.divider()
-    st.header("Summary")
-    st.write(result.summary.summary)
-    st.subheader("Key points")
-    st.markdown("\n".join(f"- {point}" for point in result.summary.key_points))
+    step(3, "Review", "Read the summary, then untick any question you do not want in your study pack.",
+         done=bool(st.session_state.get("pack_markdown")))
+    with st.container(border=True):
+        st.subheader("Summary")
+        points = "".join(f"<li>{esc(point)}</li>" for point in result.summary.key_points)
+        st.html(f'<p class="totta-summary">{esc(result.summary.summary)}</p><ul class="totta-points">{points}</ul>')
 
-    st.header("Review the quiz")
-    st.markdown(
-        f"The Fact-Checker verified **{len(result.verified)} of {len(result.questions)}** questions. "
-        "Untick any question you do not want in the study pack."
-    )
+    st.subheader("Review the quiz")
+    show_tally(result)
     run_id = st.session_state.get("run_id", 0)
     for number, q in enumerate(result.verified, start=1):
         with st.container(border=True):
@@ -291,13 +413,12 @@ if result is not None and result.summary is not None:
             show_question(q)
 
     if result.rejected:
-        with st.expander(f"Rejected by the Fact-Checker ({len(result.rejected)})"):
+        with st.expander(f"Rejected by the Fact-Checker ({len(result.rejected)}), with reasons"):
             for q, verdict in result.rejected:
-                st.markdown(f"**{q.question}**  \nMarked answer: {q.answer}) {q.correct_option}")
-                st.caption(f"Reason: {verdict.reason}")
+                show_rejected(q, verdict)
 
     approved = [q for n, q in enumerate(result.verified, start=1) if st.session_state.get(f"keep_{run_id}_{n}", True)]
-    st.write(f"**{len(approved)}** question(s) selected.")
+    st.write(f"**{len(approved)}** of {len(result.verified)} questions will go into your study pack.")
     if st.button("Create study pack", type="primary", key="create", disabled=not approved):
         if REPLAY:
             replay_stage("Editor: writing the study pack", demo["trace_edit"], "trace_edit")
@@ -323,7 +444,7 @@ if result is not None and result.summary is not None:
 
 if st.session_state.get("pack_markdown"):
     name = st.session_state["pack_name"]
-    st.divider()
+    step(4, "Your study pack", done=True)
     if st.session_state.get("pack_saved"):
         st.success(f"Study pack saved to `output/{name}`")
     else:

@@ -24,10 +24,11 @@ class ReplayModeTests(unittest.TestCase):
             at.button(key="generate").click().run()
             keep = [c for c in at.checkbox if c.key and c.key.startswith("keep_")]
             self.assertGreater(len(keep), 0)
-            self.assertTrue(any(h.value == "Review the quiz" for h in at.header))
+            self.assertTrue(any(h.value == "Review the quiz" for h in at.subheader))
 
             keep[0].uncheck().run()
-            self.assertIn(f"**{len(keep) - 1}** question(s) selected.", [m.value for m in at.markdown])
+            selected = f"**{len(keep) - 1}** of {len(keep)} questions will go into your study pack."
+            self.assertIn(selected, [m.value for m in at.markdown])
             at.button(key="create").click().run()
 
             self.assertFalse(at.error)
