@@ -23,7 +23,7 @@ def check(sample: str) -> bool:
     started = time.perf_counter()
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=900)
     at.run()
-    at.radio(key="source_kind").set_value("Sample notes").run()
+    at.segmented_control(key="source_kind").set_value("Sample notes").run()
     at.selectbox(key="sample").set_value(ROOT / "samples" / sample).run()
     at.button(key="generate").click().run()
     problems = [e.value for e in at.error] + [str(e.value) for e in at.exception]
