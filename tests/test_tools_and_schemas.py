@@ -188,6 +188,23 @@ class StudyPackCheckTests(unittest.TestCase):
             self.assertEqual(len(saved), 1)
 
 
+class PrepareNotesTests(unittest.TestCase):
+    def test_empty_notes_are_rejected(self) -> None:
+        from config import ConfigError
+        from workflow import prepare_notes
+
+        with self.assertRaises(ConfigError):
+            prepare_notes("  \n ", "pasted notes")
+
+    def test_long_notes_are_truncated_with_a_warning(self) -> None:
+        from workflow import prepare_notes
+
+        notes, warning = prepare_notes("word " * 6005, "x.txt")
+        self.assertEqual(len(notes.split()), 6000)
+        self.assertIn("6005 words", warning)
+        self.assertEqual(prepare_notes(RAG, "rag.txt"), (RAG, None))
+
+
 class SchemaTests(unittest.TestCase):
     def test_extract_json_from_fenced_and_chatty_text(self) -> None:
         self.assertEqual(extract_json('Sure!\n```json\n{"a": 1}\n```\nDone.'), {"a": 1})

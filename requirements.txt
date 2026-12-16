@@ -5,3 +5,4 @@ openai==3.69.1
 python-dotenv==1.2.4
 rapidfuzz==3.14.7
 pydantic==2.14.4
+streamlit==1.68.0

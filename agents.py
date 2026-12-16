@@ -199,17 +199,29 @@ class AgentFactory:
         self.model = settings.model
         self._fallback_used = False
         self.stats = {"json_retries": 0, "tool_recoveries": 0}  # how often the safety nets were needed
+        self._clients: list[OpenAIChatClient | OpenAIChatCompletionClient] = []
+
+    async def aclose(self) -> None:
+        """Close the HTTP connections of all clients created so far (call before the event loop ends)."""
+        clients, self._clients = self._clients, []
+        for client in clients:
+            try:
+                await client.close()
+            except Exception:  # noqa: BLE001 - closing is best effort
+                pass
 
     def _client(self, model: str, max_tool_calls: int | None = None) -> OpenAIChatClient | OpenAIChatCompletionClient:
         cls = OpenAIChatCompletionClient if self.settings.api_style == "chat" else OpenAIChatClient
         # When max_function_calls is reached, MAF stops running tools and makes the model answer in text.
         limits = {"max_function_calls": max_tool_calls} if max_tool_calls else None
-        return cls(
+        client = cls(
             model=model,
             api_key=self.settings.api_key,
             base_url=self.settings.base_url,
             function_invocation_configuration=limits,  # type: ignore[arg-type]
         )
+        self._clients.append(client)
+        return client
 
     def build(
         self,
