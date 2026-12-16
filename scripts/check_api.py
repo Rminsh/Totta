@@ -9,6 +9,8 @@ Tests, per model:
   4. Chat Completions call with a function tool
   5. MAF Agent via OpenAIChatClient (Responses) with a tool
   6. MAF Agent via OpenAIChatCompletionClient with a tool
+and once: the audio transcription endpoint (POST /audio/transcriptions, Whisper), with a few seconds of
+synthetic speech made by the OS text-to-speech (macOS `say`). `--audio-only` runs just that check.
 The API key is read from .env and never printed.
 """
 
@@ -16,8 +18,12 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 from dotenv import load_dotenv
 from openai import AsyncOpenAI
@@ -110,6 +116,43 @@ async def maf_agent(client_cls_name: str, model: str) -> str:
     return f"tool_used={'-12' in text} {text[:50]!r}"
 
 
+TRANSCRIPTION_MODELS = ["whisper-large-v3"]
+SPOKEN = "Retrieval augmented generation retrieves passages from the notes before the model answers."
+
+
+def synthetic_speech(folder: Path) -> Path | None:
+    """A short WAV of synthetic speech (macOS `say`); None where no text-to-speech is available."""
+    if not shutil.which("say"):
+        return None
+    aiff, wav = folder / "speech.aiff", folder / "speech.wav"
+    subprocess.run(["say", "-o", str(aiff), SPOKEN], check=True)
+    subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", str(aiff), str(wav)], check=True)
+    return wav
+
+
+async def check_transcription(client: AsyncOpenAI) -> None:
+    print("=== Audio transcription (POST /audio/transcriptions)")
+    try:
+        listed = [m.id for m in (await client.models.list()).data]
+        audio_models = [m for m in listed if any(k in m.lower() for k in ("whisper", "audio", "transcri", "speech"))]
+        print(f"  models listed: {len(listed)}; audio-like: {audio_models or 'none'}")
+    except Exception as err:  # noqa: BLE001
+        audio_models = []
+        print(f"  models list    FAIL {short(err)}")
+    with tempfile.TemporaryDirectory() as tmp:
+        wav = synthetic_speech(Path(tmp))
+        if wav is None:
+            print("  skipped: no text-to-speech available to make a test clip")
+            return
+        for model in dict.fromkeys(TRANSCRIPTION_MODELS + audio_models):
+            async def call(model: str = model) -> str:
+                with wav.open("rb") as audio:
+                    result = await client.audio.transcriptions.create(model=model, file=audio)
+                return repr(result.text[:100])
+            print(f"  {model:<22} {await timed(call())}")
+    print(f"  expected text: {SPOKEN!r}")
+
+
 async def check_model(client: AsyncOpenAI, model: str) -> dict[str, str]:
     tests = {
         "resp_plain": responses_plain(client, model),
@@ -126,9 +169,14 @@ async def check_model(client: AsyncOpenAI, model: str) -> dict[str, str]:
 async def main() -> None:
     if not API_KEY:
         sys.exit("TOTTA_API_KEY is not set. Copy .env.example to .env and fill it in.")
-    models = sys.argv[1:] or DEFAULT_MODELS
+    args = [a for a in sys.argv[1:] if a != "--audio-only"]
+    models = args or DEFAULT_MODELS
     client = AsyncOpenAI(api_key=API_KEY, base_url=BASE_URL, timeout=120, max_retries=0)
     print(f"Endpoint: {BASE_URL}\n")
+    await check_transcription(client)
+    if "--audio-only" in sys.argv:
+        return
+    print()
     all_results = await asyncio.gather(*(check_model(client, m) for m in models))
     for model, results in zip(models, all_results):
         print(f"=== {model}")
