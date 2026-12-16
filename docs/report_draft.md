@@ -7,7 +7,7 @@
 **Totta**: verified study packs from lecture notes. ("Totta" is Finnish for "true": every quiz
 question is verified against the source notes before the student sees it.)
 
-Repository: _<public GitHub URL>_
+Repository: https://github.com/Rminsh/Totta
 
 ## 2. How to run the project
 

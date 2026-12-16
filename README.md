@@ -55,7 +55,7 @@ notes ──┬──> Summarizer ──┐
 Requirements: **Python 3.11+** and an API key for an OpenAI-compatible LLM API.
 
 ```bash
-git clone <this repository> totta && cd totta
+git clone https://github.com/Rminsh/Totta.git totta && cd totta
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
