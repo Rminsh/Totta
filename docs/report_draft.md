@@ -18,14 +18,25 @@ University VPN when working remotely (Lehmus is only reachable from the Universi
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env          # put the API key in TOTTA_API_KEY
-python main.py --notes samples/rag.txt                  # with human review
+```
+
+**Command line (primary interface):**
+
+```bash
+python main.py --notes samples/rag.txt                  # with human review in the terminal
 python main.py --notes samples/rag.txt --auto-approve   # without review
 ```
 
 Optional arguments: `--model <id>` (default `Qwen3.8-27B`), `--api-style responses|chat`,
-`--list-models`. The study pack is written to `output/<name>_study_pack.md`. Sample notes are
-included in `samples/` (`rag.txt`, `multi_agent_patterns.txt`, `photosynthesis.txt`,
-`injection_test.txt`). The evaluation is run with `python eval/evaluate.py`.
+`--list-models`. The study pack is written to `output/<name>_study_pack.md`.
+
+**Web UI (for demos):** `streamlit run app.py` opens a page where you pick a sample, upload or paste
+notes, watch the agent trace live, review the verified questions with checkboxes, and download the
+study pack. `streamlit run app.py -- --replay` replays a recorded run (`docs/demo_run.json`) without
+calling the API, so the UI can also be seen without VPN access or an API key.
+
+Sample notes are included in `samples/` (`rag.txt`, `multi_agent_patterns.txt`,
+`photosynthesis.txt`, `injection_test.txt`). The evaluation is run with `python eval/evaluate.py`.
 
 ## 3. System purpose / primary goal
 

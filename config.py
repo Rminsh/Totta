@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -83,6 +84,7 @@ def load_settings(model: str | None = None, api_style: str | None = None) -> Set
 
 _START = time.perf_counter()
 _TRACE_ENABLED = True
+_TRACE_LISTENERS: list[Callable[[str, str], None]] = []
 
 
 def set_trace(enabled: bool) -> None:
@@ -91,8 +93,20 @@ def set_trace(enabled: bool) -> None:
     _TRACE_ENABLED = enabled
 
 
+def add_trace_listener(listener: Callable[[str, str], None]) -> None:
+    """Also send every trace line (role, message) to `listener`, e.g. to show it in the web UI."""
+    _TRACE_LISTENERS.append(listener)
+
+
+def remove_trace_listener(listener: Callable[[str, str], None]) -> None:
+    if listener in _TRACE_LISTENERS:
+        _TRACE_LISTENERS.remove(listener)
+
+
 def trace(role: str, message: str) -> None:
     """Print one line of the run trace, e.g. '[  3.2s] Fact-Checker | search_notes(...)'."""
+    for listener in list(_TRACE_LISTENERS):
+        listener(role, message)
     if not _TRACE_ENABLED:
         return
     print(f"[{time.perf_counter() - _START:6.1f}s] {role:<12} | {message}", flush=True)

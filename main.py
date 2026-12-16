@@ -19,9 +19,9 @@ from pathlib import Path
 import openai
 
 from agents import AgentFactory, AgentRunError
-from config import API_STYLES, KNOWN_MODELS, MAX_NOTES_WORDS, VPN_HINT, ConfigError, Settings, load_settings, trace
+from config import API_STYLES, KNOWN_MODELS, VPN_HINT, ConfigError, Settings, load_settings, trace
 from schemas import LETTERS, QuizItem, Verdict
-from workflow import build_study_pack
+from workflow import build_study_pack, prepare_notes
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -48,12 +48,9 @@ def read_notes(path_str: str) -> str:
         notes = path.read_text(encoding="utf-8")
     except UnicodeDecodeError as err:
         raise ConfigError(f"{path_str} is not a UTF-8 text file. Save your notes as plain text (.txt).") from err
-    if not notes.strip():
-        raise ConfigError(f"{path_str} is empty.")
-    words = list(re.finditer(r"\S+", notes))
-    if len(words) > MAX_NOTES_WORDS:
-        print(f"Warning: the notes have {len(words)} words; only the first {MAX_NOTES_WORDS} are used.")
-        notes = notes[: words[MAX_NOTES_WORDS - 1].end()]
+    notes, warning = prepare_notes(notes, path_str)
+    if warning:
+        print(f"Warning: {warning}")
     return notes
 
 

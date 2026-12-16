@@ -4,6 +4,7 @@
 !.env.example
 CLAUDE.md
 .claude/
+.streamlit/secrets.toml
 
 # --- User's private notes & generated output ---
 samples/private/
