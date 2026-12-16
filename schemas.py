@@ -47,8 +47,9 @@ class QuizItem(BaseModel):
     @field_validator("options")
     @classmethod
     def _distinct_options(cls, options: list[str]) -> list[str]:
-        # Strip any "A) " / "B. " prefixes the model added itself.
-        cleaned = [re.sub(r"^\s*[A-Da-d][\).:]\s+", "", o).strip() for o in options]
+        # Options are placed by DraftQuiz.to_quiz from the Quiz Maker's answers, so they are kept as
+        # written: stripping "A) "-style prefixes here would also change real answers like "C. elegans".
+        cleaned = [o.strip() for o in options]
         if any(not o for o in cleaned):
             raise ValueError("options must not be empty")
         if len({o.lower() for o in cleaned}) != 4:
@@ -137,44 +138,57 @@ class OutputFormatError(ValueError):
     """The model's text could not be turned into the expected schema."""
 
 
-def extract_json(text: str) -> object:
-    """Return the first JSON object or array found in `text`.
+def json_values(text: str) -> list[object]:
+    """Return every top-level JSON object or array in `text`, in order.
 
-    Handles ```json fences, leading prose ("Here is the quiz: {...}") and trailing comments.
+    Handles ```json fences, leading prose ("Here is the quiz: {...}") and trailing comments. Nested
+    values are part of their parent, so they are not returned separately.
     """
     if not text or not text.strip():
         raise OutputFormatError("the response was empty")
-
-    candidates: list[str] = [m.group(1) for m in re.finditer(r"```(?:json)?\s*(.*?)```", text, re.S)]
-    candidates.append(text)
-
     decoder = json.JSONDecoder()
-    for candidate in candidates:
-        for start, char in enumerate(candidate):
-            if char in "{[":
-                try:
-                    value, _ = decoder.raw_decode(candidate, start)
-                    return value
-                except json.JSONDecodeError:
-                    continue
-    raise OutputFormatError("no valid JSON object was found in the response")
+    values: list[object] = []
+    position = 0
+    while position < len(text):
+        if text[position] in "{[":
+            try:
+                value, end = decoder.raw_decode(text, position)
+            except json.JSONDecodeError:
+                position += 1
+                continue
+            values.append(value)
+            position = end
+        else:
+            position += 1
+    if not values:
+        raise OutputFormatError("no valid JSON object was found in the response")
+    return values
+
+
+def extract_json(text: str) -> object:
+    """Return the first JSON object or array found in `text`."""
+    return json_values(text)[0]
 
 
 def parse_model(text: str, model: type[ModelT]) -> ModelT:
     """Extract JSON from `text` and validate it against `model`.
 
+    If the text holds several JSON values (a tool-using agent may write a draft answer and then a
+    corrected one), the LAST one that matches `model` is used.
     A bare list is accepted for single-list models (e.g. `[...]` for Quiz.questions).
     Raises OutputFormatError with a message suitable to send back to the model for a retry.
     """
-    data = extract_json(text)
-    if isinstance(data, list):
-        list_fields = [name for name, f in model.model_fields.items() if getattr(f.annotation, "__origin__", None) is list]
-        if len(list_fields) == 1:
+    list_fields = [name for name, f in model.model_fields.items() if getattr(f.annotation, "__origin__", None) is list]
+    last_error: ValidationError | None = None
+    for data in reversed(json_values(text)):
+        if isinstance(data, list) and len(list_fields) == 1:
             data = {list_fields[0]: data}
-    try:
-        return model.model_validate(data)
-    except ValidationError as err:
-        problems = "; ".join(
-            f"{'.'.join(str(p) for p in e['loc']) or '(root)'}: {e['msg']}" for e in err.errors()[:8]
-        )
-        raise OutputFormatError(f"the JSON did not match the required schema: {problems}") from err
+        try:
+            return model.model_validate(data)
+        except ValidationError as err:
+            last_error = last_error or err  # report the problems of the final answer
+    assert last_error is not None
+    problems = "; ".join(
+        f"{'.'.join(str(p) for p in e['loc']) or '(root)'}: {e['msg']}" for e in last_error.errors()[:8]
+    )
+    raise OutputFormatError(f"the JSON did not match the required schema: {problems}") from last_error

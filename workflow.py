@@ -135,6 +135,7 @@ async def fact_check(
         FACT_CHECKER, fact_checker_prompt(questions), CheckResult, [tool], check,
         max_tool_calls=3 * len(questions),  # enough for a second search per question; stops endless loops
         evidence=lambda: format_search_log(calls),
+        needs_tools=lambda: len(calls) < len(questions),
     )
 
     verified: list[QuizItem] = []
@@ -185,6 +186,12 @@ async def generate_and_check(factory: AgentFactory, notes: str) -> StudyPackResu
     return result
 
 
+def study_pack_filename(source_name: str) -> str:
+    """'Chapter 1..2.txt' -> 'Chapter_1_2_study_pack.md' (any notes file name gives a name the save tool accepts)."""
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(source_name).stem).strip("_-") or "notes"
+    return f"{stem}_study_pack.md"
+
+
 async def edit_and_save(
     factory: AgentFactory, result: StudyPackResult, approved: list[QuizItem], source_name: str
 ) -> StudyPackResult:
@@ -198,7 +205,7 @@ async def edit_and_save(
         + ". The summary is not fact-checked."
     )
     t2 = time.perf_counter()
-    filename = f"{Path(source_name).stem}_study_pack.md"
+    filename = study_pack_filename(source_name)
     result.saved_path = await edit(factory, result.summary, approved, filename, footer)
     result.timings["edit"] = time.perf_counter() - t2
     result.timings["total"] = time.perf_counter() - result.started

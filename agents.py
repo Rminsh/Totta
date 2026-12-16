@@ -8,6 +8,7 @@ JSON extraction with one retry, model fallback when a model is unavailable, and 
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ from config import (
     MAX_KEY_POINTS,
     MIN_KEY_POINTS,
     QUIZ_SIZE,
+    REQUEST_TIMEOUT_SECONDS,
     TEMPERATURE_CHECKER,
     TEMPERATURE_DEFAULT,
     VPN_HINT,
@@ -199,7 +201,7 @@ class AgentFactory:
         self.model = settings.model
         self._fallback_used = False
         self.stats = {"json_retries": 0, "tool_recoveries": 0}  # how often the safety nets were needed
-        self._clients: list[OpenAIChatClient | OpenAIChatCompletionClient] = []
+        self._clients: list[Any] = []  # MAF clients and their HTTP clients
 
     async def aclose(self) -> None:
         """Close the HTTP connections of all clients created so far (call before the event loop ends)."""
@@ -214,13 +216,18 @@ class AgentFactory:
         cls = OpenAIChatCompletionClient if self.settings.api_style == "chat" else OpenAIChatClient
         # When max_function_calls is reached, MAF stops running tools and makes the model answer in text.
         limits = {"max_function_calls": max_tool_calls} if max_tool_calls else None
-        client = cls(
-            model=model,
+        http = openai.AsyncOpenAI(
             api_key=self.settings.api_key,
             base_url=self.settings.base_url,
+            timeout=REQUEST_TIMEOUT_SECONDS,
+            max_retries=1,
+        )
+        client = cls(
+            model=model,
+            async_client=http,
             function_invocation_configuration=limits,  # type: ignore[arg-type]
         )
-        self._clients.append(client)
+        self._clients.extend([client, http])  # aclose() closes both (MAF does not own a client passed in)
         return client
 
     def build(
@@ -310,10 +317,14 @@ class AgentFactory:
         check: Callable[[ModelT], None] | None = None,
         max_tool_calls: int | None = None,
         evidence: Callable[[], str] | None = None,
+        needs_tools: Callable[[], bool] | None = None,
     ) -> ModelT:
         """Run a tool-using agent and parse its final reply as `schema`.
 
-        Tool-using models sometimes keep calling tools (or keep talking) and never write the final
+        If the reply is unusable while `needs_tools()` is true (the agent used its tools too little,
+        e.g. searched fewer times than there are questions), it is run once more WITH tools and told
+        what was wrong.
+        Tool-using models also sometimes keep calling tools (or keep talking) and never write the final
         JSON. In that case the same agent role is run once more WITHOUT tools, given the tool results
         it already collected (`evidence()`) and its own earlier notes, and asked only for the final
         JSON. The decision stays with the agent; it just cannot search again.
@@ -328,6 +339,26 @@ class AgentFactory:
                 return _parse(text, schema, check)
             except ValueError as err:
                 problem = str(err)  # `err` is unbound after the except block
+            if needs_tools is not None and needs_tools():
+                self.stats["json_retries"] += 1
+                trace(spec.name, f"invalid output ({_short(problem)}); retrying once with tools")
+                retry_prompt = (
+                    f"{prompt}\n\nYour previous reply could not be used: {problem}.\n"
+                    "Use your tools as the instructions say, then reply with ONLY the JSON object in the required format."
+                )
+                started = time.perf_counter()
+                response = await self.build(spec, tools, model, max_tool_calls).run(retry_prompt)
+                trace(spec.name, f"finished in {time.perf_counter() - started:.1f}s ({self.settings.model_label(model)})")
+                text = response.text or ""
+                try:
+                    return _parse(text, schema, check)
+                except ValueError as err:
+                    problem = str(err)
+                if needs_tools():  # still too few tool calls: a tool-free run cannot fix that
+                    raise AgentRunError(
+                        f"The {spec.name} did not return valid output after one retry ({problem}). "
+                        "Try again, or use another model with --model."
+                    )
             self.stats["tool_recoveries"] += 1
             trace(spec.name, f"no usable final answer ({_short(problem, 80)}); asking again with the collected evidence")
             recovery_prompt = (
@@ -363,7 +394,12 @@ class AgentFactory:
         return True
 
     def _explain(self, err: BaseException, model: str) -> AgentRunError:
-        if _find(err, openai.APIConnectionError):  # includes timeouts
+        if _find(err, openai.APITimeoutError):
+            return AgentRunError(
+                f"The {model!r} model did not answer within {REQUEST_TIMEOUT_SECONDS} seconds. "
+                "The API may be overloaded; try again later or use another model."
+            )
+        if _find(err, openai.APIConnectionError):
             return AgentRunError(VPN_HINT)
         if _find(err, openai.AuthenticationError) or _find(err, openai.PermissionDeniedError):
             return AgentRunError("The API rejected the API key. Check TOTTA_API_KEY in your .env file.")
@@ -401,7 +437,7 @@ def _short(text: str, limit: int = 120) -> str:
 
 def wrap_notes(notes: str) -> str:
     """Put the notes inside <notes> tags. A closing tag inside the notes cannot end the data block."""
-    safe = notes.replace("</notes>", "</ notes>").replace("<notes>", "< notes>")
+    safe = re.sub(r"<(\s*/?\s*)notes(\s*)>", r"< \1notes\2>", notes, flags=re.IGNORECASE)
     return f"<notes>\n{safe.strip()}\n</notes>"
 
 
@@ -421,6 +457,8 @@ def quiz_maker_prompt(notes: str) -> str:
 def check_quiz_size(quiz: Any) -> None:
     if len(quiz.questions) != QUIZ_SIZE:
         raise ValueError(f"expected exactly {QUIZ_SIZE} questions, got {len(quiz.questions)}")
+    if hasattr(quiz, "to_quiz"):
+        quiz.to_quiz()  # a draft that cannot become a valid quiz is sent back to the Quiz Maker
 
 
 def fact_checker_prompt(questions: Sequence[Any]) -> str:

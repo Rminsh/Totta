@@ -130,8 +130,7 @@ class ProgressView:
             else:
                 self._note(":material/save: Saved to `output/`")
                 self._progress(0.9, "Study pack saved")
-        elif role == "Editor" and message.startswith("finished"):
-            self._complete("edit", "Study pack written and saved")
+                self._complete("edit", "Study pack written and saved")
         elif "retrying once" in message or "asking again" in message:
             self._note(f":orange[:material/replay:] {role} gave unusable output and was asked again")
         elif role == "Totta" and "switching" in message:
