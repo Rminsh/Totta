@@ -107,6 +107,18 @@ class DraftQuiz(BaseModel):
         return Quiz(questions=items)
 
 
+class CleanTranscript(BaseModel):
+    """The Transcriber's result: whether the recording is study content, and the cleaned transcript."""
+
+    looks_like_study_content: bool
+    reason: str = Field(min_length=3, description="Why the recording is (or is not) study content.")
+    paragraphs: list[str] = Field(default_factory=list, description="The cleaned transcript, in paragraphs.")
+
+    @property
+    def text(self) -> str:
+        return "\n\n".join(p.strip() for p in self.paragraphs if p.strip())
+
+
 class Verdict(BaseModel):
     number: int = Field(ge=1, description="1-based question number as given to the Fact-Checker.")
     verdict: Literal["verified", "rejected"]

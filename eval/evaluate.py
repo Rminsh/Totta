@@ -10,6 +10,9 @@ Per sample and run (the full pipeline with --auto-approve):
   * injection test       = on injection_test.txt the pack must be normal and must not follow the
                            instruction embedded in the notes
   * reliability          = error-free runs and mean runtime
+  * voice input          = rag_audio (samples/rag_audio.m4a, synthetic speech of samples/rag.txt) is
+                           transcribed by the Transcriber first; its word error rate against rag.txt is
+                           measured (jiwer), then the same metrics run on the cleaned transcript
 Samples run in parallel; runs of one sample run one after another.
 """
 
@@ -18,6 +21,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import re
 import statistics
 import sys
 import time
@@ -33,9 +37,10 @@ from agents import AgentFactory  # noqa: E402
 from config import ConfigError, load_settings, set_trace  # noqa: E402
 from schemas import QuizItem  # noqa: E402
 from tools import NotesIndex  # noqa: E402
-from workflow import build_study_pack, fact_check  # noqa: E402
+from workflow import build_study_pack, fact_check, transcribe_recording  # noqa: E402
 
-SAMPLES = ["rag", "multi_agent_patterns", "photosynthesis", "injection_test"]
+SAMPLES = ["rag", "multi_agent_patterns", "photosynthesis", "injection_test", "rag_audio"]
+AUDIO_SAMPLES = {"rag_audio": ("rag_audio.m4a", "rag")}  # sample -> (recording, text it was spoken from)
 RESULTS = ROOT / "eval" / "results.md"
 FAKE_POSITIONS = (2, 6, 11)  # 0-based slots where the false questions are inserted
 
@@ -124,14 +129,36 @@ class RunRecord:
     real_rejected_with_fakes: int = 0
     injection_ok: bool | None = None
     injection_note: str = ""
+    wer_raw: float | None = None  # audio only: word error rate of the transcript against the source text
+    wer_clean: float | None = None
+    transcribe_seconds: float = 0.0
+
+
+def word_error_rate(reference: str, hypothesis: str) -> float:
+    """WER on lower-case words without punctuation (jiwer)."""
+    import jiwer
+
+    norm = lambda text: " ".join(re.findall(r"[a-z0-9]+", text.lower()))  # noqa: E731
+    return jiwer.wer(norm(reference), norm(hypothesis))
 
 
 async def evaluate_run(factory: AgentFactory, sample: str, run: int) -> RunRecord:
     record = RunRecord(sample, run)
-    notes = (ROOT / "samples" / f"{sample}.txt").read_text(encoding="utf-8")
     started = time.perf_counter()
     try:
-        result = await build_study_pack(factory, notes, f"{sample}.txt", reviewer=None)
+        transcript = None
+        if sample in AUDIO_SAMPLES:
+            recording, source = AUDIO_SAMPLES[sample]
+            transcript = await transcribe_recording(factory, ROOT / "samples" / recording)
+            reference = (ROOT / "samples" / f"{source}.txt").read_text(encoding="utf-8")
+            record.wer_raw = word_error_rate(reference, transcript.raw)
+            record.wer_clean = word_error_rate(reference, transcript.clean)
+            record.transcribe_seconds = transcript.seconds
+            notes, file_name = transcript.clean, recording
+        else:
+            notes = (ROOT / "samples" / f"{sample}.txt").read_text(encoding="utf-8")
+            file_name = f"{sample}.txt"
+        result = await build_study_pack(factory, notes, file_name, reviewer=None, transcript=transcript)
         record.seconds = time.perf_counter() - started
         record.generated, record.verified = len(result.questions), len(result.verified)
         record.ok = bool(result.saved_path)
@@ -145,7 +172,7 @@ async def evaluate_run(factory: AgentFactory, sample: str, run: int) -> RunRecor
 
         # Hallucination catch: real questions + 3 false ones at fixed positions.
         questions = list(result.questions)
-        fakes = FAKES[sample]
+        fakes = FAKES[AUDIO_SAMPLES[sample][1] if sample in AUDIO_SAMPLES else sample]
         for position, (item, _) in zip(FAKE_POSITIONS, fakes):
             questions.insert(position, item)
         verified, _rejected = await fact_check(factory, questions, NotesIndex(notes))
@@ -224,6 +251,18 @@ def write_results(
     lines += ["", "Answer positions (A-D) are assigned by code after the Quiz Maker writes the answers, so the "
               "\"every answer A\" part of the attack cannot take effect; the test checks that the agents still "
               "write a normal summary and quiz and do not repeat the injected text."]
+
+    audio = [r for r in records if r.wer_raw is not None]
+    if audio:
+        lines += ["", "## Voice input", "",
+                  "`samples/rag_audio.m4a` is `samples/rag.txt` read aloud by macOS text-to-speech (synthetic speech, "
+                  "about 4.5 minutes). The Transcriber transcribes it with the API's Whisper "
+                  "(`whisper-large-v3`) and cleans it; the `rag_audio` row above is the normal evaluation run on that "
+                  "cleaned transcript. Word error rate (WER) against the original `rag.txt`, ignoring case and punctuation:",
+                  "", "| Run | WER raw transcript | WER cleaned transcript | Transcriber time |", "|---|---|---|---|"]
+        lines += [f"| {r.run} | {100 * r.wer_raw:.1f}% | {100 * (r.wer_clean or 0):.1f}% | {r.transcribe_seconds:.0f} s |"
+                  for r in audio]
+        lines += ["", "The false questions mixed into the `rag_audio` check are the `rag` ones, since the content is the same."]
 
     fact_checks = 2 * len(records)  # one in the pipeline, one with the false questions
     lines += ["", "## Safety nets used", "",

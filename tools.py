@@ -123,6 +123,17 @@ def save_study_pack(filename: str, markdown: str, output_dir: Path = OUTPUT_DIR)
     return str(path)
 
 
+def save_transcript(study_pack_path: str, transcript: str) -> str:
+    """Save the raw transcript next to its study pack: output/<name>_transcript.txt. Returns the path."""
+    pack = Path(study_pack_path).resolve()
+    stem = pack.name.removesuffix(".md").removesuffix("_study_pack")
+    path = pack.with_name(f"{stem}_transcript.txt")
+    if path.parent != pack.parent:  # same folder as the study pack (inside output/)
+        raise ValueError("refusing to write outside the output directory")
+    path.write_text(transcript.strip() + "\n", encoding="utf-8")
+    return str(path)
+
+
 def study_pack_problems(markdown: str, questions: Sequence[Any]) -> list[str]:
     """Check that a study pack reproduces the approved questions faithfully.
 

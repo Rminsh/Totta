@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import sys
+import tempfile
 import time
 import traceback
 from collections.abc import Callable, Coroutine
@@ -31,8 +32,9 @@ from config import (
     load_settings,
     remove_trace_listener,
 )
+from audio import AUDIO_EXTENSIONS, check_audio_file
 from schemas import LETTERS, QuizItem, Summary, Verdict
-from workflow import StudyPackResult, edit_and_save, generate_and_check, prepare_notes
+from workflow import StudyPackResult, edit_and_save, generate_and_check, prepare_notes, transcribe_and_check
 
 SAMPLES_DIR = PROJECT_ROOT / "samples"
 DEMO_FILE = PROJECT_ROOT / "docs" / "demo_run.json"
@@ -94,7 +96,19 @@ class ProgressView:
     def feed(self, seconds: float, role: str, message: str) -> None:
         self.lines.append(f"{seconds:6.1f}s  {role:<12} | {message}")
         verdict = re.match(r"Q(\d+): (VERIFIED|REJECTED)", message)
-        if role == "Workflow" and message.startswith("Concurrent stage"):
+        if role == "Workflow" and message.startswith("Sequential stage: Transcriber"):
+            self._start("transcribe", "Transcriber is transcribing the recording")
+            self._progress(0.03, "Transcribing the recording...")
+        elif role == "Transcriber" and message.startswith("transcribe_audio(") and "-> error" not in message:
+            if "same transcript" not in message:
+                self._note(f":material/hearing: Transcribed via {message.split('-> ')[-1]}")
+            self._progress(0.06, "Transcriber is cleaning the transcript...")
+        elif role == "Transcriber" and message.startswith("API transcription failed"):
+            self._note(":orange[:material/swap_horiz:] The API could not transcribe it, trying local Whisper")
+        elif role == "Transcriber" and message.startswith("clean transcript"):
+            words = message.split(": ")[1].split(" words")[0]
+            self._complete("transcribe", f"Transcript ready: {words} words")
+        elif role == "Workflow" and message.startswith("Concurrent stage"):
             self._start("write", "Summarizer and Quiz Maker are writing, in parallel")
             self._progress(0.05, "Writing the summary and the quiz...")
         elif role in ("Summarizer", "Quiz Maker") and message.startswith("finished"):
@@ -443,12 +457,17 @@ def live_input(settings: Any) -> tuple[str, str, str, str]:
         )
         st.caption("Lehmus AI only works from the University network or VPN.")
 
-    step(1, "Choose your notes", "A sample, your own .txt or .md file, or pasted text. Only the study pack is saved.")
+    step(
+        1, "Choose your notes",
+        "A sample, your own .txt or .md file, pasted text, or a recording of a lecture. Only the study pack "
+        "(and, for a recording, its transcript) is saved.",
+    )
     source_kind = st.segmented_control(
-        "Notes", ["Sample notes", "Upload a file", "Paste text"], default="Sample notes", required=True,
+        "Notes", ["Sample notes", "Upload a file", "Paste text", "Audio"], default="Sample notes", required=True,
         key="source_kind", label_visibility="collapsed",
     )
     notes_text, source_name = "", ""
+    st.session_state["audio"] = None
     if source_kind == "Sample notes":
         files = sample_files()
         default = next((i for i, f in enumerate(files) if f.name == "rag.txt"), 0)
@@ -464,10 +483,57 @@ def live_input(settings: Any) -> tuple[str, str, str, str]:
                 notes_text, source_name = upload.getvalue().decode("utf-8"), upload.name
             except UnicodeDecodeError:
                 st.error(f"{upload.name} is not a UTF-8 text file. Save your notes as plain text (.txt).")
-    else:
+    elif source_kind == "Paste text":
         notes_text = st.text_area("Paste your lecture notes", height=220, key="pasted")
         source_name = "pasted_notes.txt"
+    else:
+        source_name = audio_input()
     return source_kind, notes_text, source_name, model
+
+
+def audio_input() -> str:
+    """The audio choices. Stores (file name, bytes or sample path) in session_state["audio"]; returns the name."""
+    how = st.radio(
+        "Recording", ["Sample recording", "Upload a recording", "Record now"], horizontal=True,
+        key="audio_kind", label_visibility="collapsed",
+    )
+    if how == "Sample recording":
+        recordings = sorted(p for p in SAMPLES_DIR.glob("*") if p.suffix.lower() in AUDIO_EXTENSIONS)
+        if not recordings:
+            st.info("No sample recording in samples/.")
+            return ""
+        chosen = st.selectbox("Sample recording", recordings, format_func=lambda p: p.name, key="sample_audio")
+        if chosen:
+            st.audio(str(chosen))
+            st.caption("Synthetic speech (macOS text-to-speech reading samples/rag.txt), not a real person.")
+            st.session_state["audio"] = (chosen.name, chosen)
+            return chosen.name
+        return ""
+    if how == "Upload a recording":
+        upload = st.file_uploader(
+            f"Lecture recording ({', '.join(AUDIO_EXTENSIONS)}; up to 25 MB, about 20 minutes)",
+            type=[e.lstrip(".") for e in AUDIO_EXTENSIONS], key="upload_audio",
+        )
+    else:
+        upload = st.audio_input("Record a short explanation of a topic", key="record_audio")
+    st.caption("The recording is transcribed, then deleted; only its transcript is saved, next to the study pack.")
+    if upload is None:
+        return ""
+    name = upload.name if how == "Upload a recording" else f"recording_{time.strftime('%Y%m%d_%H%M%S')}.wav"
+    st.session_state["audio"] = (name, upload.getvalue())
+    return name
+
+
+async def check_recording(factory: AgentFactory, name: str, audio: Path | bytes) -> StudyPackResult:
+    """Transcribe and check a recording. Uploaded bytes go to a temporary folder that is deleted afterwards."""
+    if isinstance(audio, Path):
+        check_audio_file(audio)
+        return await transcribe_and_check(factory, audio)
+    with tempfile.TemporaryDirectory(prefix="totta-upload-") as tmp:
+        path = Path(tmp) / Path(name).name
+        path.write_bytes(audio)
+        check_audio_file(path)
+        return await transcribe_and_check(factory, path)
 
 
 if not REPLAY:
@@ -476,11 +542,11 @@ if not REPLAY:
 step(
     2, "Generate and check",
     "The Summarizer and Quiz Maker work in parallel, then the Fact-Checker searches your notes for every "
-    "question. This usually takes one to two minutes.",
+    "question. This usually takes one to two minutes; a recording is transcribed first, which adds about a minute.",
     done=st.session_state.get("result") is not None,
 )
 if st.button("Generate study pack", type="primary", icon=":material/auto_awesome:", key="generate"):
-    for key in ("result", "pack_markdown", "pack_name", "pack_saved", "trace_edit"):
+    for key in ("result", "pack_markdown", "pack_name", "pack_saved", "trace_edit", "transcript_path"):
         st.session_state.pop(key, None)
     if REPLAY:
         replay_stage(demo["trace_generate"], "trace_generate")
@@ -488,16 +554,24 @@ if st.button("Generate study pack", type="primary", icon=":material/auto_awesome
             result=demo_result(demo), source_name=demo["source_name"], run_id=st.session_state.get("run_id", 0) + 1
         )
         st.rerun()
-    try:
-        label = "The pasted text" if source_kind == "Paste text" else (source_name or "The notes")
-        notes, warning = prepare_notes(notes_text, label)
-    except ConfigError as err:
-        st.error(f"{err} Choose a sample, upload a file, or paste your notes first.")
-        st.stop()
-    if warning:
-        st.warning(f"Warning: {warning}")
     factory = AgentFactory(load_settings(model=model))
-    result = run_stage(factory, lambda: generate_and_check(factory, notes), "trace_generate")
+    if source_kind == "Audio":
+        audio = st.session_state.get("audio")
+        if not audio:
+            st.error("Choose the sample recording, upload a recording, or record one first.")
+            st.stop()
+        audio_name, audio_data = audio  # narrowed above; the lambda needs non-optional names
+        result = run_stage(factory, lambda: check_recording(factory, audio_name, audio_data), "trace_generate")
+    else:
+        try:
+            label = "The pasted text" if source_kind == "Paste text" else (source_name or "The notes")
+            notes, warning = prepare_notes(notes_text, label)
+        except ConfigError as err:
+            st.error(f"{err} Choose a sample, upload a file, or paste your notes first.")
+            st.stop()
+        if warning:
+            st.warning(f"Warning: {warning}")
+        result = run_stage(factory, lambda: generate_and_check(factory, notes), "trace_generate")
     if result is not None:
         st.session_state.update(
             result=result, factory=factory, source_name=source_name, run_id=st.session_state.get("run_id", 0) + 1
@@ -513,6 +587,12 @@ result: StudyPackResult | None = st.session_state.get("result")
 if result is not None and result.summary is not None:
     step(3, "Review", "Read the summary, then untick any question you do not want in your study pack.",
          done=bool(st.session_state.get("pack_markdown")))
+    if result.transcript is not None:
+        with st.expander(f"Transcript ({len(result.transcript.clean.split())} words, via {result.transcript.method})",
+                         icon=":material/description:"):
+            st.caption("Cleaned by the Transcriber; this is what the agents used as your notes. The raw "
+                       "transcript is saved next to the study pack.")
+            st.text(result.transcript.clean)
     with st.container(border=True):
         st.subheader("Summary")
         points = "".join(f"<li>{esc(point)}</li>" for point in result.summary.key_points)
@@ -547,6 +627,7 @@ if result is not None and result.summary is not None:
                 pack_markdown=Path(done.saved_path).read_text(encoding="utf-8"),
                 pack_name=Path(done.saved_path).name,
                 pack_saved=True,
+                transcript_path=done.transcript_path,
             )
             st.rerun()
     else:
@@ -559,7 +640,10 @@ if st.session_state.get("pack_markdown"):
     name = st.session_state["pack_name"]
     step(4, "Your study pack", done=True)
     if st.session_state.get("pack_saved"):
-        st.success(f"Study pack saved to `output/{name}`")
+        transcript_note = ""
+        if st.session_state.get("transcript_path"):
+            transcript_note = f", raw transcript to `output/{Path(st.session_state['transcript_path']).name}`"
+        st.success(f"Study pack saved to `output/{name}`{transcript_note}")
     else:
         st.info(
             "Replay: this is the study pack from the recorded run, with all recorded questions, and it is not "

@@ -6,3 +6,8 @@ python-dotenv==1.2.4
 rapidfuzz==3.14.7
 pydantic==2.14.4
 streamlit==1.68.0
+mutagen==1.48.1
+# Evaluation only (word error rate of the voice transcript)
+jiwer==4.0.0
+# Optional: local transcription when the API's Whisper is unavailable:
+#   pip install faster-whisper==1.2.1 "av<17"   (PyAV 17+ breaks faster-whisper 1.2.1's audio decoding)
