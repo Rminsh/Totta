@@ -47,6 +47,30 @@ class FakeFactory(AgentFactory):
         return FakeAgent(self.replies, self.log)
 
 
+def must_search(calls: list[str]) -> None:
+    if not calls:
+        raise ValueError("you called search_notes 0 times")
+
+
+class SearchingFactory(FakeFactory):
+    """Its agent 'searches' (records a call) only when told to use its tools after a failed reply."""
+
+    def __init__(self, replies: list[str], calls: list[str]) -> None:
+        super().__init__(replies)
+        self.calls = calls
+
+    def build(self, *args: Any, **kwargs: Any) -> Any:  # noqa: D102
+        factory = self
+
+        class Agent(FakeAgent):
+            async def run(self, prompt: str, session: object | None = None, options: dict | None = None) -> Any:
+                if "Use your tools" in prompt:
+                    factory.calls.append("search")
+                return await super().run(prompt, session, options)
+
+        return Agent(self.replies, self.log)
+
+
 class RecoveryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -75,6 +99,26 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaises(AgentRunError) as ctx:
             asyncio.run(factory.run_json_with_tools(FACT_CHECKER, "check", CheckResult, tools=[]))
         self.assertIn("Fact-Checker did not return valid output", str(ctx.exception))
+
+    def test_tool_agent_that_searched_too_little_is_asked_again_with_tools(self) -> None:
+        calls: list[str] = []
+        factory = SearchingFactory([VALID_CHECK, VALID_CHECK], calls)
+        result = asyncio.run(factory.run_json_with_tools(
+            FACT_CHECKER, "check", CheckResult, tools=[], check=lambda r: must_search(calls),
+            needs_tools=lambda: not calls))
+        self.assertEqual(len(result.verdicts), 1)
+        self.assertEqual(len(factory.log), 2)
+        self.assertIn("could not be used", factory.log[1]["prompt"])
+        self.assertEqual(factory.stats["tool_recoveries"], 0)  # not the tool-free recovery
+
+    def test_tool_agent_that_never_searches_fails_clearly(self) -> None:
+        calls: list[str] = []
+        factory = FakeFactory([VALID_CHECK, VALID_CHECK])
+        with self.assertRaises(AgentRunError):
+            asyncio.run(factory.run_json_with_tools(
+                FACT_CHECKER, "check", CheckResult, tools=[], check=lambda r: must_search(calls),
+                needs_tools=lambda: not calls))
+        self.assertEqual(len(factory.log), 2)
 
     def test_run_json_retries_once_with_the_error(self) -> None:
         factory = FakeFactory(['{"summary": "too short"}', VALID_SUMMARY])

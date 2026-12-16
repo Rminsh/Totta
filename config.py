@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import time
+from contextvars import ContextVar
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,6 +41,10 @@ TEMPERATURE_CHECKER = 0.2
 TEMPERATURE_DEFAULT = 0.5
 
 VPN_HINT = "Cannot reach the API. If you use Lehmus AI, connect to the University VPN."
+# One HTTP request to the model. Without a limit, a stuck server would make a run wait for up to
+# 30 minutes (the OpenAI library's default is 10 minutes, retried twice).
+REQUEST_TIMEOUT_SECONDS = 240
+
 
 
 class ConfigError(Exception):
@@ -84,7 +89,9 @@ def load_settings(model: str | None = None, api_style: str | None = None) -> Set
 
 _START = time.perf_counter()
 _TRACE_ENABLED = True
-_TRACE_LISTENERS: list[Callable[[str, str], None]] = []
+# Listeners live in a context variable, so concurrent runs (e.g. two web UI sessions) only see their own
+# trace. asyncio tasks and asyncio.to_thread (used for tool calls) copy the context of the caller.
+_TRACE_LISTENERS: ContextVar[tuple[Callable[[str, str], None], ...]] = ContextVar("totta_trace_listeners", default=())
 
 
 def set_trace(enabled: bool) -> None:
@@ -94,18 +101,20 @@ def set_trace(enabled: bool) -> None:
 
 
 def add_trace_listener(listener: Callable[[str, str], None]) -> None:
-    """Also send every trace line (role, message) to `listener`, e.g. to show it in the web UI."""
-    _TRACE_LISTENERS.append(listener)
+    """Also send trace lines (role, message) from this context to `listener`, e.g. for the web UI.
+
+    Add it before starting the run (e.g. before asyncio.run), so the run's tasks inherit it.
+    """
+    _TRACE_LISTENERS.set((*_TRACE_LISTENERS.get(), listener))
 
 
 def remove_trace_listener(listener: Callable[[str, str], None]) -> None:
-    if listener in _TRACE_LISTENERS:
-        _TRACE_LISTENERS.remove(listener)
+    _TRACE_LISTENERS.set(tuple(item for item in _TRACE_LISTENERS.get() if item is not listener))
 
 
 def trace(role: str, message: str) -> None:
     """Print one line of the run trace, e.g. '[  3.2s] Fact-Checker | search_notes(...)'."""
-    for listener in list(_TRACE_LISTENERS):
+    for listener in _TRACE_LISTENERS.get():
         listener(role, message)
     if not _TRACE_ENABLED:
         return
