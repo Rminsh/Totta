@@ -3,3 +3,46 @@ toolbarMode = "minimal"
 
 [browser]
 gatherUsageStats = false
+
+[server]
+# Serves static/ (the self-hosted fonts), so the page loads no external resources.
+enableStaticServing = true
+
+# Totta theme: cool paper, spruce ink, brick red only for rejected questions.
+[theme]
+base = "light"
+primaryColor = "#1D6A4E"
+backgroundColor = "#FAFBF9"
+secondaryBackgroundColor = "#EBF0EC"
+textColor = "#16302A"
+linkColor = "#1D6A4E"
+borderColor = "#D3DCD6"
+redColor = "#A23D2C"
+greenColor = "#1D6A4E"
+font = "Atkinson Hyperlegible Next, sans-serif"
+headingFont = "Bricolage Grotesque, sans-serif"
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+baseFontSize = 16
+baseRadius = "6px"
+buttonRadius = "6px"
+showWidgetBorder = true
+
+[[theme.fontFaces]]
+family = "Bricolage Grotesque"
+url = "app/static/fonts/BricolageGrotesque.woff2"
+weight = "400 800"
+
+[[theme.fontFaces]]
+family = "Atkinson Hyperlegible Next"
+url = "app/static/fonts/AtkinsonHyperlegibleNext.woff2"
+weight = "400 700"
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Atkinson Hyperlegible Next"
+url = "app/static/fonts/AtkinsonHyperlegibleNext-Italic.woff2"
+weight = "400 700"
+style = "italic"
+
+[theme.sidebar]
+backgroundColor = "#EBF0EC"
