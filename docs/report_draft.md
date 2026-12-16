@@ -31,8 +31,8 @@ Optional arguments: `--model <id>` (default `Qwen3.8-27B`), `--api-style respons
 `--list-models`. The study pack is written to `output/<name>_study_pack.md`.
 
 **Web UI (for demos):** `streamlit run app.py` opens a page where you pick a sample, upload or paste
-notes, watch the agent trace live, review the verified questions with checkboxes, and download the
-study pack. `streamlit run app.py -- --replay` replays a recorded run (`docs/demo_run.json`) without
+notes, follow the agents' progress live (a progress bar, a step timeline and an optional agent log),
+review the verified questions with checkboxes, and download the study pack. `streamlit run app.py -- --replay` replays a recorded run (`docs/demo_run.json`) without
 calling the API, so the UI can also be seen without VPN access or an API key.
 
 Sample notes are included in `samples/` (`rag.txt`, `multi_agent_patterns.txt`,
@@ -215,8 +215,10 @@ _<Draft; edit to match what you actually did.>_ I used Claude Code (Anthropic, m
 as a coding assistant. I wrote the project specification (requirements, agents, orchestration pattern,
 tools, safety rules, phases and checkpoints) and Claude Code implemented the code from it under my
 direction: the API compatibility test, the schemas and tools, the agent instructions, the workflow,
-the CLI, the tests and the evaluation script. It also wrote the sample lecture notes and a first
-draft of the README, this report's sections 1–11 and the agent table, which I reviewed and edited.
+the CLI, the Streamlit web UI, the tests and the evaluation script. It also wrote the sample lecture
+notes and a first draft of the README, this report's sections 1–11 and the agent table, which I
+reviewed and edited. The web UI uses 3D icons from Thiings (thiings.co), which are AI-generated
+images, used under license.
 I ran and checked the system, made the design decisions at each checkpoint (e.g. which client and
 models to use after GPT OSS 120B was removed from Lehmus), and reviewed the commits.
 
