@@ -223,4 +223,4 @@ config.py     settings from .env, default models, constants
 
 ## License
 
-[MIT](LICENSE). The web UI's fonts in `static/fonts/` (Bricolage Grotesque and Atkinson Hyperlegible Next) are served locally and licensed under the SIL Open Font License 1.1; see the `OFL-*.txt` files next to them.
+[MIT](LICENSE). The web UI's fonts in `static/fonts/` (Bricolage Grotesque and Atkinson Hyperlegible Next) are served locally and licensed under the SIL Open Font License 1.1; see the `OFL-*.txt` files next to them. The 3D icons in `static/img/` are from [Thiings](https://www.thiings.co/things) and are used under license; they are not covered by the MIT license.
