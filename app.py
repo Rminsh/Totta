@@ -15,7 +15,7 @@ import os
 import sys
 import time
 import traceback
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +51,7 @@ def sample_files() -> list[Path]:
 
 
 def run_stage(
-    label: str, factory: AgentFactory, make_coro: Callable[[], Awaitable[Any]], trace_key: str
+    label: str, factory: AgentFactory, make_coro: Callable[[], Coroutine[Any, Any, Any]], trace_key: str
 ) -> Any | None:
     """Run one async workflow stage inside a status box that shows the agent trace live.
 
@@ -160,7 +160,7 @@ STYLE = """
 <style>
 :root {
   --totta-ink: #1C2740; --totta-blue: #2F62B0; --totta-muted: #5B6680; --totta-sky: #F1F5FB;
-  --totta-line: #DCE3EE; --totta-mark: #FFE173; --totta-green: #2A9A5A; --totta-red: #D64541;
+  --totta-line: #DCE3EE; --totta-mark: #FFE173; --totta-green: #1F7446; --totta-red: #D64541;
 }
 .totta-hero {
   display: flex; align-items: center; gap: 1.5rem; margin: 0.25rem 0 1.5rem;
@@ -203,7 +203,7 @@ STYLE = """
 .totta-points li::marker { color: var(--totta-blue); }
 
 /* The only checkboxes on the page are the review questions: give the question more weight than its options. */
-[data-testid="stCheckbox"] label p { font-size: 1.05rem; line-height: 1.45; }
+[class*="st-key-keep_"] label p { font-size: 1.05rem; line-height: 1.45; }
 .totta-options { list-style: none; margin: 0 0 0.9rem; padding: 0 0 0 1.75rem; }
 .totta-options li { display: flex; gap: 0.6rem; padding: 0.2rem 0; line-height: 1.45; color: var(--totta-muted); }
 .totta-options .l { font-weight: 700; width: 1.1rem; flex: none; }
@@ -352,9 +352,9 @@ def live_input(settings: Any) -> tuple[str, str, str, str]:
         st.caption("Lehmus AI only works from the University network or VPN.")
 
     step(1, "Choose your notes", "A sample, your own .txt or .md file, or pasted text. Only the study pack is saved.")
-    source_kind = st.radio(
-        "Notes", ["Sample notes", "Upload a file", "Paste text"], horizontal=True, key="source_kind",
-        label_visibility="collapsed",
+    source_kind = st.segmented_control(
+        "Notes", ["Sample notes", "Upload a file", "Paste text"], default="Sample notes", required=True,
+        key="source_kind", label_visibility="collapsed",
     )
     notes_text, source_name = "", ""
     if source_kind == "Sample notes":
@@ -387,7 +387,7 @@ step(
     "question. This usually takes one to two minutes.",
     done=st.session_state.get("result") is not None,
 )
-if st.button("Generate study pack", type="primary", key="generate"):
+if st.button("Generate study pack", type="primary", icon=":material/auto_awesome:", key="generate"):
     for key in ("result", "pack_markdown", "pack_name", "pack_saved", "trace_edit"):
         st.session_state.pop(key, None)
     if REPLAY:
@@ -443,15 +443,16 @@ if result is not None and result.summary is not None:
 
     approved = [q for n, q in enumerate(result.verified, start=1) if st.session_state.get(f"keep_{run_id}_{n}", True)]
     st.write(f"**{len(approved)}** of {len(result.verified)} questions will go into your study pack.")
-    if st.button("Create study pack", type="primary", key="create", disabled=not approved):
+    if st.button("Create study pack", type="primary", icon=":material/task_alt:", key="create", disabled=not approved):
         if REPLAY:
             replay_stage("Editor: writing the study pack", demo["trace_edit"], "trace_edit")
             st.session_state.update(pack_markdown=demo["pack_markdown"], pack_name=demo["pack_name"], pack_saved=False)
             st.rerun()
         factory: AgentFactory = st.session_state["factory"]
         name = st.session_state["source_name"]
+        checked: StudyPackResult = result  # narrowed above; the lambda needs a non-optional name
         done = run_stage(
-            "Editor: writing the study pack", factory, lambda: edit_and_save(factory, result, approved, name), "trace_edit"
+            "Editor: writing the study pack", factory, lambda: edit_and_save(factory, checked, approved, name), "trace_edit"
         )
         if done is not None and done.saved_path:
             st.session_state.update(
@@ -477,7 +478,7 @@ if st.session_state.get("pack_markdown"):
             "saved. In a live run the Editor includes only the questions you keep."
         )
     st.download_button(
-        "Download study pack (.md)", st.session_state["pack_markdown"], file_name=name,
+        "Download study pack (.md)", st.session_state["pack_markdown"], file_name=name, icon=":material/download:",
         mime="text/markdown", key="download",
     )
     with st.container(border=True):
