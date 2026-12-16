@@ -4,6 +4,7 @@ Examples:
     python main.py --notes samples/rag.txt
     python main.py --notes samples/rag.txt --auto-approve
     python main.py --notes samples/photosynthesis.txt --model jwwqblcgkizlhxjjbkcp
+    python main.py --audio samples/rag_audio.m4a --auto-approve
     python main.py --list-models
 """
 
@@ -19,9 +20,10 @@ from pathlib import Path
 import openai
 
 from agents import AgentFactory, AgentRunError
+from audio import AUDIO_EXTENSIONS, check_audio_file
 from config import API_STYLES, KNOWN_MODELS, VPN_HINT, ConfigError, Settings, load_settings, trace
 from schemas import LETTERS, QuizItem, Verdict
-from workflow import build_study_pack, prepare_notes
+from workflow import build_study_pack, prepare_notes, transcribe_recording
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -29,14 +31,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         prog="totta",
         description="Turn lecture notes into a summary and a quiz whose questions are verified against the notes.",
     )
-    parser.add_argument("--notes", help="path to a plain-text (.txt or .md) file with lecture notes")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--notes", help="path to a plain-text (.txt or .md) file with lecture notes")
+    source.add_argument(
+        "--audio", help=f"path to a lecture recording ({' '.join(AUDIO_EXTENSIONS)}); it is transcribed first"
+    )
     parser.add_argument("--auto-approve", action="store_true", help="skip the human review and keep all verified questions")
     parser.add_argument("--model", help="model id to use (default: TOTTA_MODEL or Qwen3.8-27B)")
     parser.add_argument("--api-style", choices=API_STYLES, help="'responses' (default) or 'chat' (Chat Completions)")
     parser.add_argument("--list-models", action="store_true", help="list the models the API currently offers and exit")
     args = parser.parse_args(argv)
-    if not args.notes and not args.list_models:
-        parser.error("--notes is required (or use --list-models)")
+    if not args.notes and not args.audio and not args.list_models:
+        parser.error("--notes or --audio is required (or use --list-models)")
     return args
 
 
@@ -122,26 +128,43 @@ async def run(args: argparse.Namespace) -> int:
         await list_models(settings)
         return 0
 
-    notes = read_notes(args.notes)
-    source = Path(args.notes).name
     factory = AgentFactory(settings)
-    trace("Totta", f"notes: {args.notes} ({len(notes.split())} words), model: {settings.model_label()}, API: {settings.api_style}")
+    transcript = None
+    if args.audio:
+        audio_path = Path(args.audio)
+        seconds = check_audio_file(audio_path)
+        length = f"{seconds / 60:.1f} min" if seconds else "length unknown"
+        trace("Totta", f"audio: {args.audio} ({length}), model: {settings.model_label()}, API: {settings.api_style}")
+        transcript = await transcribe_recording(factory, audio_path)
+        notes, warning = prepare_notes(transcript.clean, args.audio)
+        if warning:
+            print(f"Warning: {warning}")
+        source = audio_path.name
+    else:
+        notes = read_notes(args.notes)
+        source = Path(args.notes).name
+        trace("Totta", f"notes: {args.notes} ({len(notes.split())} words), model: {settings.model_label()}, API: {settings.api_style}")
 
-    result = await build_study_pack(factory, notes, source, reviewer=None if args.auto_approve else console_review)
+    result = await build_study_pack(
+        factory, notes, source, reviewer=None if args.auto_approve else console_review, transcript=transcript
+    )
     if result.cancelled:
         print("\nCancelled. No study pack was saved.")
         return 1
 
     t = result.timings
+    transcribe = f"transcribe {transcript.seconds:.1f}s | " if transcript else ""
     print("\n" + "=" * 72)
     print(f"Study pack saved: {result.saved_path}")
+    if result.transcript_path and result.transcript:
+        print(f"Raw transcript saved: {result.transcript_path} (transcribed via {result.transcript.method})")
     print(
         f"Questions: {len(result.questions)} generated, {len(result.verified)} verified, "
         f"{len(result.rejected)} rejected, {len(result.approved)} in the study pack"
     )
     print(
-        f"Time: generate {t['generate']:.1f}s | fact-check {t['fact_check']:.1f}s | "
-        f"edit {t['edit']:.1f}s | total {t['total']:.1f}s"
+        f"Time: {transcribe}generate {t['generate']:.1f}s | fact-check {t['fact_check']:.1f}s | "
+        f"edit {t['edit']:.1f}s | total {t['total'] + (transcript.seconds if transcript else 0):.1f}s"
     )
     return 0
 

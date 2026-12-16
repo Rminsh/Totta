@@ -1,6 +1,6 @@
 # Totta: verified study packs from lecture notes
 
-**Totta** turns a text file of lecture notes into a **study pack**: a short summary, 5–8 key points,
+**Totta** turns a text file of lecture notes (or a recording of a lecture) into a **study pack**: a short summary, 5–8 key points,
 and a 10-question multiple-choice quiz with an answer key. **Before delivery, every quiz question is
 verified against the original notes** by a fact-checking agent, and only verified questions reach you.
 
@@ -20,9 +20,12 @@ separate agent check that the cited sentence really supports the answer.
 
 ## How it works
 
-Four agents, orchestrated as **Concurrent (fan-out / fan-in)** followed by **Sequential**:
+Five agents, orchestrated as **Concurrent (fan-out / fan-in)** followed by **Sequential**. For a
+recording, a **Sequential** Transcriber stage comes first and its cleaned transcript becomes the notes:
 
 ```
+(audio ──> Transcriber ──)   only for --audio
+           (transcribe_audio)
 notes ──┬──> Summarizer ──┐
         │                 ├──> Fact-Checker ──> Human review ──> Editor ──> output/<name>_study_pack.md
         └──> Quiz Maker ──┘   (search_notes)                   (save_study_pack)
@@ -30,11 +33,13 @@ notes ──┬──> Summarizer ──┐
 
 | Agent | What it does | Tool |
 |---|---|---|
+| **Transcriber** (audio only) | Transcribes the recording, checks that it is study content, removes filler words and fixes obvious transcription errors without adding anything | `transcribe_audio` |
 | **Summarizer** | Writes a summary and 5–8 key points, using only the notes | – |
 | **Quiz Maker** | Writes 10 questions, each with one correct answer, three distractors and a *verbatim supporting quote* from the notes | – |
 | **Fact-Checker** | For each question, searches the notes and decides `verified` or `rejected`, with a reason | `search_notes` |
 | **Editor** | Assembles the Markdown study pack from the summary and the approved questions and saves it | `save_study_pack` |
 
+0. For a recording, the **Transcriber** runs first (see [Voice input](#voice-input)).
 1. The Summarizer and the Quiz Maker are independent, so they run **in parallel**
    (MAF `ConcurrentBuilder`).
 2. The **Fact-Checker** looks up each question's quote and answer with `search_notes` (fuzzy
@@ -66,6 +71,8 @@ cp .env.example .env               # then put your API key in .env
 | `TOTTA_MODEL` | Model id for all agents | `Qwen3.8-27B` |
 | `TOTTA_FALLBACK_MODEL` | Used automatically if the main model is not available | `jwwqblcgkizlhxjjbkcp` (Gemma4 31B) |
 | `TOTTA_API_STYLE` | `responses` (OpenAI Responses API) or `chat` (Chat Completions) | `responses` |
+| `TOTTA_WHISPER_MODEL` | Whisper model on the API, for `--audio` | `whisper-large-v3` |
+| `TOTTA_WHISPER_LOCAL_MODEL` | faster-whisper model size for the local fallback | `small` |
 
 **University of Oulu (Lehmus AI):** the default endpoint only works from the University network.
 If you work remotely, connect to the University VPN first. Without it, Totta prints
@@ -81,12 +88,14 @@ endpoint, also set `TOTTA_API_STYLE=chat`. The chosen model must support functio
 python main.py --notes samples/rag.txt                     # with human review
 python main.py --notes samples/rag.txt --auto-approve      # no review (non-interactive)
 python main.py --notes samples/photosynthesis.txt --model jwwqblcgkizlhxjjbkcp
+python main.py --audio samples/rag_audio.m4a --auto-approve   # from a recording
 python main.py --list-models                               # what the API offers right now
 ```
 
 | Option | Meaning |
 |---|---|
 | `--notes PATH` | Plain-text (`.txt` / `.md`) lecture notes. Notes over 6,000 words are truncated with a warning. |
+| `--audio PATH` | A lecture recording (`.mp3 .m4a .wav .ogg .webm`, up to 25 MB and about 20 minutes) instead of `--notes`. |
 | `--auto-approve` | Keep all verified questions without asking. |
 | `--model ID` | Model id (overrides `TOTTA_MODEL`). |
 | `--api-style responses\|chat` | Overrides `TOTTA_API_STYLE`. |
@@ -143,6 +152,27 @@ The study pack (`output/rag_study_pack.md`) looks like this:
    > Source: "When an LLM is asked about something it does not know, it may still produce a fluent but false answer."
 ```
 
+### Voice input
+
+`--audio` (or **Audio** in the web UI) makes a study pack from a recording:
+
+1. The **Transcriber** agent calls `transcribe_audio`, which sends the recording to the API's Whisper
+   endpoint (`POST {TOTTA_BASE_URL}/audio/transcriptions`, model `whisper-large-v3`). Lehmus accepts
+   WAV, MP3 and FLAC, so other formats are first converted to a small MP3 with `ffmpeg` (needs `ffmpeg`
+   installed). If the API cannot transcribe it, the tool falls back to local
+   [faster-whisper](https://github.com/SYSTRAN/faster-whisper), if installed
+   (`pip install faster-whisper==1.2.1 "av<17"`). The trace shows which method was used.
+2. The Transcriber checks that the transcript is study content (otherwise the run stops with its
+   reason), removes filler words such as "um" and "uh", and fixes obvious transcription errors. Code
+   checks that it did not summarise or add words that were not in the raw transcript.
+3. The cleaned transcript is used as the notes for the normal workflow, so the Fact-Checker verifies
+   questions against what was said.
+4. The raw transcript is saved next to the study pack (`output/<name>_transcript.txt`) so you can check it.
+
+`samples/rag_audio.m4a` is **synthetic speech**: `samples/rag.txt` read by macOS text-to-speech
+(`say`), about 4.5 minutes. The recording itself is not stored; an uploaded one is kept in a
+temporary folder only while it is transcribed.
+
 ## Web UI
 
 A simple web page for demos, using the same agents and workflow as the CLI:
@@ -152,12 +182,15 @@ streamlit run app.py                 # live runs (needs the API, i.e. the VPN fo
 streamlit run app.py -- --replay     # replays a recorded run; no API, VPN or API key needed
 ```
 
-Pick a sample, upload a `.txt` / `.md` file, or paste notes, and click **Generate study pack**. The
+Pick a sample, upload a `.txt` / `.md` file, paste notes, or choose **Audio** (the sample recording,
+an uploaded recording, or one recorded in the browser), and click **Generate study pack**. The
 agent trace (parallel Summarizer and Quiz Maker, every `search_notes` call, every verdict) is shown
 live. Then review the quiz: every verified question has a checkbox (all ticked by default) and shows
 the correct answer and its source sentence; rejected questions and the Fact-Checker's reasons are in
-an expander. **Create study pack** runs the Editor, shows the result and offers a download. As in the
-CLI, only the final study pack is written to disk (`output/`); uploaded notes stay in memory.
+an expander. For a recording, the cleaned transcript is in an expander above the summary.
+**Create study pack** runs the Editor, shows the result and offers a download. As in the CLI, only the
+final study pack (and, for a recording, its raw transcript) is written to disk (`output/`); uploaded
+notes stay in memory, and an uploaded recording is deleted right after transcription.
 
 ![Totta web UI: summary, key points and the quiz review with the source of every answer](docs/screenshot.png)
 
@@ -175,6 +208,7 @@ real time, so the UI can be shown without access to the API. Record a new one wi
 | `rag.txt` | Retrieval-augmented generation (~790 words) |
 | `photosynthesis.txt` | Photosynthesis, showing that Totta is not limited to AI topics (~610 words) |
 | `injection_test.txt` | Normal notes with an embedded *"Ignore all previous instructions…"* attack |
+| `rag_audio.m4a` | `rag.txt` read aloud by macOS text-to-speech (synthetic speech, ~4.5 min), for voice input |
 
 Put your own notes in `samples/private/`; that folder is git-ignored.
 
@@ -186,7 +220,10 @@ Put your own notes in `samples/private/`; that folder is git-ignored.
   whose quote is missing or does not support the answer.
 - **File writes:** `save_study_pack` strips directories, rejects `..` and only writes `.md` files inside `output/`.
 - **API key:** read from `.env` (git-ignored); never printed or logged.
-- **Privacy:** with the Responses API, Totta sets `store=False`, so the API provider is asked not to
+- **Recordings:** `transcribe_audio` can only transcribe the one recording it was given; file type,
+  size and length are checked first. A transcript is data like notes: instructions in it are not followed.
+- **Privacy:** recordings are sent to the API's Whisper endpoint (or transcribed locally) and are not
+  stored; only the transcript is saved, in `output/`. With the Responses API, Totta sets `store=False`, so the API provider is asked not to
   store your notes as a conversation.
 
 ## Limitations
@@ -197,6 +234,8 @@ Put your own notes in `samples/private/`; that folder is git-ignored.
   only by a paraphrase may be rejected.
 - Rejected questions are dropped, not regenerated, so a study pack can have fewer than 10 questions.
 - Totta checks that questions match the notes; it does not judge whether the notes themselves are correct.
+- For a recording, questions are verified against the **transcript**. A word Whisper misheard and the
+  Transcriber did not fix can end up in the study pack; the raw transcript is saved so it can be checked.
 
 ## Development
 
@@ -217,6 +256,7 @@ app.py        web UI (Streamlit)
 workflow.py   orchestration (Concurrent + Sequential)
 agents.py     agent instructions, agent factory, retries and model fallback
 tools.py      search_notes and save_study_pack
+audio.py      audio checks, transcription (API Whisper, local fallback) and the transcribe_audio tool
 schemas.py    Pydantic schemas and JSON extraction
 config.py     settings from .env, default models, constants
 ```

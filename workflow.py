@@ -1,5 +1,7 @@
 """Orchestration: Concurrent (fan-out / fan-in) generation, then a Sequential verify -> review -> edit chain.
 
+    (audio ──> Transcriber ──>)   only for a recording: Sequential stage 0, its cleaned transcript becomes the notes
+                (transcribe_audio)
     notes ──┬──> Summarizer ──┐
             │                 ├──> Fact-Checker ──> Human review ──> Editor ──> output/<name>_study_pack.md
             └──> Quiz Maker ──┘      (search_notes)                 (save_study_pack)
@@ -23,6 +25,7 @@ from agent_framework.orchestrations import ConcurrentBuilder
 
 from agents import (
     EDITOR,
+    TRANSCRIBER,
     FACT_CHECKER,
     QUIZ_MAKER,
     SUMMARIZER,
@@ -31,20 +34,32 @@ from agents import (
     check_quiz_size,
     editor_prompt,
     fact_checker_prompt,
+    make_transcript_check,
     make_verdict_check,
     notes_prompt,
+    transcriber_prompt,
 )
+from audio import make_transcribe_audio_tool
 from config import MAX_NOTES_WORDS, ConfigError, trace
-from schemas import CheckResult, DraftQuiz, QuizItem, Summary, Verdict
+from schemas import CheckResult, CleanTranscript, DraftQuiz, QuizItem, Summary, Verdict
 from tools import (
     NotesIndex,
     format_search_log,
     make_save_study_pack_tool,
     make_search_notes_tool,
+    save_transcript,
     study_pack_problems,
 )
 
 Reviewer = Callable[[list[QuizItem], list[tuple[QuizItem, Verdict]]], "list[QuizItem] | None"]
+
+
+@dataclass
+class Transcript:
+    raw: str  # as returned by Whisper (saved with the study pack so the user can check it)
+    clean: str  # after the Transcriber's cleaning: used as the notes
+    method: str  # "API Whisper" or "local faster-whisper"
+    seconds: float = 0.0
 
 
 @dataclass
@@ -55,6 +70,8 @@ class StudyPackResult:
     rejected: list[tuple[QuizItem, Verdict]] = field(default_factory=list)
     approved: list[QuizItem] = field(default_factory=list)  # after human review
     saved_path: str | None = None
+    transcript: Transcript | None = None  # only when the input was a recording
+    transcript_path: str | None = None
     cancelled: bool = False
     timings: dict[str, float] = field(default_factory=dict)
     started: float = field(default_factory=time.perf_counter, repr=False)
@@ -72,6 +89,42 @@ def prepare_notes(text: str, source: str) -> tuple[str, str | None]:
         warning = f"the notes have {len(words)} words; only the first {MAX_NOTES_WORDS} are used."
         return text[: words[MAX_NOTES_WORDS - 1].end()], warning
     return text, None
+
+
+# --- Stage 0 (audio only): Sequential ----------------------------------------------------------
+
+async def transcribe_recording(factory: AgentFactory, audio_path: Path) -> Transcript:
+    """The Transcriber transcribes the recording with its tool and cleans the text (fillers, typos).
+
+    Raises AgentRunError with a clear message if transcription fails or the recording is not study content.
+    """
+    started = time.perf_counter()
+    record: dict[str, Any] = {}
+    trace("Workflow", f"Sequential stage: Transcriber transcribes {audio_path.name}")
+    tool = make_transcribe_audio_tool(audio_path, factory.settings, record)
+
+    def check(result: CleanTranscript) -> None:
+        if record.get("error") and not record.get("raw"):
+            raise AgentRunError(f"Could not transcribe {audio_path.name}: {record['error']}")
+        make_transcript_check(record)(result)
+
+    try:
+        result = await factory.run_json_with_tools(
+            TRANSCRIBER, transcriber_prompt(audio_path.name), CleanTranscript, [tool], check,
+            max_tool_calls=2,
+            evidence=lambda: record.get("raw", ""),
+            needs_tools=lambda: not record.get("raw") and not record.get("error"),
+        )
+    except AgentRunError:
+        if record.get("error") and not record.get("raw"):
+            raise AgentRunError(f"Could not transcribe {audio_path.name}: {record['error']}") from None
+        raise
+    if not result.looks_like_study_content:
+        raise AgentRunError(f"{audio_path.name} does not look like study content: {result.reason}")
+    transcript = Transcript(record["raw"], result.text, record["method"], time.perf_counter() - started)
+    trace(TRANSCRIBER.name, f"clean transcript: {len(transcript.clean.split())} words "
+                            f"(raw {len(transcript.raw.split())}), via {transcript.method}")
+    return transcript
 
 
 # --- Stage 1: Concurrent -----------------------------------------------------------------------
@@ -192,6 +245,17 @@ def study_pack_filename(source_name: str) -> str:
     return f"{stem}_study_pack.md"
 
 
+async def transcribe_and_check(factory: AgentFactory, audio_path: Path) -> StudyPackResult:
+    """Stages 0-2 for a recording: the Transcriber, then generate_and_check on the cleaned transcript."""
+    transcript = await transcribe_recording(factory, audio_path)
+    notes, warning = prepare_notes(transcript.clean, audio_path.name)
+    if warning:
+        trace("Workflow", f"warning: {warning}")
+    result = await generate_and_check(factory, notes)
+    result.transcript = transcript
+    return result
+
+
 async def edit_and_save(
     factory: AgentFactory, result: StudyPackResult, approved: list[QuizItem], source_name: str
 ) -> StudyPackResult:
@@ -207,6 +271,8 @@ async def edit_and_save(
     t2 = time.perf_counter()
     filename = study_pack_filename(source_name)
     result.saved_path = await edit(factory, result.summary, approved, filename, footer)
+    if result.transcript is not None:
+        result.transcript_path = save_transcript(result.saved_path, result.transcript.raw)
     result.timings["edit"] = time.perf_counter() - t2
     result.timings["total"] = time.perf_counter() - result.started
     return result
@@ -217,9 +283,15 @@ async def build_study_pack(
     notes: str,
     source_name: str,
     reviewer: Reviewer | None = None,
+    transcript: Transcript | None = None,
 ) -> StudyPackResult:
-    """Run the whole pipeline. `reviewer` is the human-in-the-loop step (None = approve all)."""
+    """Run the whole pipeline. `reviewer` is the human-in-the-loop step (None = approve all).
+
+    For a recording, pass the Transcriber's `transcript` (its clean text is `notes`); the raw transcript
+    is then saved next to the study pack.
+    """
     result = await generate_and_check(factory, notes)
+    result.transcript = transcript
     approved = reviewer(result.verified, result.rejected) if reviewer else list(result.verified)
     if approved is None:
         result.cancelled = True
