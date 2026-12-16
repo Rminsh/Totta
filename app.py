@@ -159,40 +159,48 @@ def show_saved_trace(title: str, key: str) -> None:
 STYLE = """
 <style>
 :root {
-  --totta-ink: #16302A; --totta-spruce: #1D6A4E; --totta-muted: #5A6A64;
-  --totta-mist: #EBF0EC; --totta-line: #D3DCD6; --totta-mark: #D9F2A9; --totta-brick: #A23D2C;
+  --totta-ink: #1C2740; --totta-blue: #2F62B0; --totta-muted: #5B6680; --totta-sky: #F1F5FB;
+  --totta-line: #DCE3EE; --totta-mark: #FFE173; --totta-green: #2A9A5A; --totta-red: #D64541;
 }
-.totta-hero { margin: 0.5rem 0 1.75rem; }
+.totta-hero {
+  display: flex; align-items: center; gap: 1.5rem; margin: 0.25rem 0 1.5rem;
+  padding: 1.5rem 1.75rem; border-radius: 20px;
+  background: linear-gradient(135deg, #EAF1FC 0%, #FFF6D6 100%);
+}
+.totta-hero img { width: 150px; height: 150px; flex: none; transform: rotate(-6deg); }
 .totta-hero .word {
-  font-family: "Bricolage Grotesque", sans-serif; font-weight: 800; font-size: 4.25rem;
+  font-family: "Bricolage Grotesque", sans-serif; font-weight: 800; font-size: 4rem;
   line-height: 0.95; letter-spacing: -0.035em; color: var(--totta-ink); margin: 0;
 }
-.totta-hero .word .tick { color: var(--totta-spruce); }
-.totta-hero .entry { color: var(--totta-muted); font-size: 1.05rem; margin: 0.35rem 0 1rem; }
-.totta-hero .lede { font-size: 1.15rem; line-height: 1.55; max-width: 36rem; margin: 0; }
+.totta-hero .word .tick { color: var(--totta-green); }
+.totta-hero .entry { color: var(--totta-muted); font-size: 1.05rem; margin: 0.3rem 0 0.75rem; }
+.totta-hero .lede { font-size: 1.1rem; line-height: 1.55; max-width: 34rem; margin: 0; }
 
-.totta-step { display: flex; align-items: center; gap: 0.75rem; margin: 2rem 0 0.25rem; }
+.totta-step { display: flex; align-items: center; gap: 0.9rem; margin: 2rem 0 0.25rem; }
+.totta-step .icon { position: relative; width: 56px; height: 56px; flex: none; }
+.totta-step .icon img { width: 56px; height: 56px; }
 .totta-step .n {
-  font-family: "Bricolage Grotesque", sans-serif; font-weight: 700; font-size: 1rem;
-  width: 1.9rem; height: 1.9rem; border-radius: 50%; flex: none; display: grid; place-items: center;
-  border: 2px solid var(--totta-spruce); color: var(--totta-spruce); box-sizing: border-box;
+  position: absolute; right: -4px; bottom: -2px; width: 1.4rem; height: 1.4rem; border-radius: 50%;
+  display: grid; place-items: center; font-family: "Bricolage Grotesque", sans-serif; font-weight: 700;
+  font-size: 0.8rem; background: #fff; color: var(--totta-blue); border: 2px solid var(--totta-blue);
+  box-sizing: border-box;
 }
-.totta-step.done .n { background: var(--totta-spruce); color: #fff; }
+.totta-step.done .n { background: var(--totta-green); border-color: var(--totta-green); color: #fff; }
 .totta-step h3 {
-  font-family: "Bricolage Grotesque", sans-serif; font-weight: 650; font-size: 1.6rem;
+  font-family: "Bricolage Grotesque", sans-serif; font-weight: 700; font-size: 1.6rem;
   letter-spacing: -0.015em; margin: 0; padding: 0; color: var(--totta-ink);
 }
-.totta-hint { color: var(--totta-muted); margin: 0.15rem 0 0.5rem 2.65rem; max-width: 36rem; }
+.totta-hint { color: var(--totta-muted); margin: 0.1rem 0 0.6rem calc(56px + 0.9rem); max-width: 36rem; }
 
 .totta-tally { display: flex; gap: 6px; margin: 0.25rem 0 0.4rem; }
-.totta-tally span { flex: 1; height: 0.55rem; border-radius: 2px; background: var(--totta-spruce); }
-.totta-tally span.no { background: repeating-linear-gradient(135deg, var(--totta-brick) 0 3px, #F3DDD8 3px 6px); }
+.totta-tally span { flex: 1; height: 0.6rem; border-radius: 999px; background: var(--totta-green); }
+.totta-tally span.no { background: repeating-linear-gradient(135deg, var(--totta-red) 0 3px, #F9D9D8 3px 6px); }
 .totta-tally-caption { color: var(--totta-muted); font-size: 0.95rem; margin: 0; }
 
 .totta-summary { font-size: 1.1rem; line-height: 1.6; max-width: 40rem; margin: 0 0 0.5rem; }
 .totta-points { margin: 0; padding-left: 1.2rem; }
 .totta-points li { margin: 0.3rem 0; line-height: 1.5; }
-.totta-points li::marker { color: var(--totta-spruce); }
+.totta-points li::marker { color: var(--totta-blue); }
 
 /* The only checkboxes on the page are the review questions: give the question more weight than its options. */
 [data-testid="stCheckbox"] label p { font-size: 1.05rem; line-height: 1.45; }
@@ -200,10 +208,13 @@ STYLE = """
 .totta-options li { display: flex; gap: 0.6rem; padding: 0.2rem 0; line-height: 1.45; color: var(--totta-muted); }
 .totta-options .l { font-weight: 700; width: 1.1rem; flex: none; }
 .totta-options li.right { color: var(--totta-ink); font-weight: 700; }
-.totta-options li.right .l { color: var(--totta-spruce); }
-.totta-options li.right .ok { margin-left: auto; padding-left: 1rem; font-size: 0.85rem; font-weight: 400; color: var(--totta-spruce); }
+.totta-options li.right .l { color: var(--totta-green); }
+.totta-options li.right .ok {
+  margin-left: auto; padding: 0.05rem 0.55rem; border-radius: 999px; align-self: flex-start; white-space: nowrap;
+  font-size: 0.8rem; font-weight: 700; color: var(--totta-green); background: #E3F4EA;
+}
 
-.totta-evidence { margin: 0 0 0 1.75rem; padding: 0.7rem 0.9rem; background: var(--totta-mist); border-radius: 4px; }
+.totta-evidence { margin: 0 0 0 1.75rem; padding: 0.75rem 0.95rem; background: var(--totta-sky); border-radius: 10px; }
 .totta-evidence .from { display: block; color: var(--totta-muted); font-size: 0.85rem; margin-bottom: 0.25rem; }
 .totta-evidence mark {
   color: inherit; padding: 0.1em 0.15em; line-height: 1.75;
@@ -211,15 +222,21 @@ STYLE = """
   background: linear-gradient(176deg, transparent 8%, var(--totta-mark) 10%, var(--totta-mark) 88%, transparent 92%);
 }
 
-.totta-rejected { margin: 0.25rem 0 1.1rem; padding-left: 0.9rem; border-left: 3px solid var(--totta-brick); }
+.totta-rejected { margin: 0.25rem 0 1.1rem; padding-left: 0.9rem; border-left: 3px solid var(--totta-red); }
 .totta-rejected p { margin: 0 0 0.2rem; }
-.totta-rejected .why { color: var(--totta-brick); }
+.totta-rejected .why { color: #B3302C; }
 .totta-rejected .marked { color: var(--totta-muted); font-size: 0.95rem; }
 
 @media (max-width: 640px) {
-  .totta-hero .word { font-size: 3.1rem; }
+  .totta-hero { flex-direction: column; align-items: flex-start; padding: 1.25rem; }
+  .totta-hero img { width: 96px; height: 96px; }
+  .totta-hero .word { font-size: 3rem; }
   .totta-hint, .totta-options, .totta-evidence { margin-left: 0; padding-left: 0; }
-  .totta-evidence { padding-left: 0.9rem; }
+  .totta-evidence { padding-left: 0.95rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .totta-hero img { transition: transform 0.3s ease; }
+  .totta-hero:hover img { transform: rotate(0deg) scale(1.03); }
 }
 </style>
 """
@@ -230,10 +247,15 @@ def esc(text: object) -> str:
     return html.escape(str(text), quote=True)
 
 
+IMG = "app/static/img"  # 3D icons from Thiings (thiings.co), used under license
+STEP_ICONS = {1: "notebook", 2: "magnifier", 3: "highlighter", 4: "gradcap"}
+
+
 def step(number: int, title: str, hint: str = "", done: bool = False) -> None:
-    """A numbered step heading: the page is a sequence (notes, generate, review, study pack)."""
+    """A numbered step heading with its icon: the page is a sequence (notes, check, review, study pack)."""
     st.html(
-        f'<div class="totta-step{" done" if done else ""}"><span class="n">{number}</span>'
+        f'<div class="totta-step{" done" if done else ""}"><span class="icon">'
+        f'<img src="{IMG}/{STEP_ICONS[number]}.png" alt=""><span class="n">{number}</span></span>'
         f"<h3>{esc(title)}</h3></div>" + (f'<p class="totta-hint">{esc(hint)}</p>' if hint else "")
     )
 
@@ -279,11 +301,13 @@ def show_rejected(q: QuizItem, verdict: Verdict) -> None:
 st.html(STYLE)
 st.html(
     '<header class="totta-hero">'
+    f'<img src="{IMG}/testbooklet.png" alt="">'
+    "<div>"
     '<p class="word">totta<span class="tick">.</span></p>'
     '<p class="entry"><i>Finnish:</i> true</p>'
     '<p class="lede">Turn lecture notes into a summary and a 10-question quiz. A Fact-Checker agent looks up '
     "every question in your notes, and only the ones it can back up reach you.</p>"
-    "</header>"
+    "</div></header>"
 )
 
 if REPLAY:
