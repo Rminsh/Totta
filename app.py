@@ -12,6 +12,7 @@ import html
 import json
 import logging
 import os
+import re
 import sys
 import time
 import traceback
@@ -50,66 +51,155 @@ def sample_files() -> list[Path]:
     return sorted(p for p in SAMPLES_DIR.glob("*") if p.is_file() and p.suffix in {".txt", ".md"})
 
 
-def run_stage(
-    label: str, factory: AgentFactory, make_coro: Callable[[], Coroutine[Any, Any, Any]], trace_key: str
-) -> Any | None:
-    """Run one async workflow stage inside a status box that shows the agent trace live.
+class ProgressView:
+    """Live progress for one workflow stage: a progress bar, a step timeline and a collapsed agent log.
 
-    The trace listener only collects lines (tools may run in another thread); a small task on the
-    event loop redraws the box. Expected failures become a clear message, never a stack trace.
+    It reads the same trace events the CLI prints, so the workflow needs no UI code. Model output never
+    goes into the timeline (only counts and verdicts); the raw log is shown as plain code.
     """
-    lines: list[str] = []
+
+    def __init__(self, live: bool = True) -> None:
+        self.bar = st.progress(0.02, text="Starting the agents...") if live else None
+        self.timeline = st.container()  # only step statuses go in here, so they share one connector line
+        self.log = st.expander("Agent log", icon=":material/terminal:").empty()
+        self.lines: list[str] = []
+        self.steps: dict[str, Any] = {}
+        self.open_step: str | None = None
+        self.writers_done: set[str] = set()
+        self.questions = 0
+        self.searches = 0
+        self.value = 0.0
+        self.fed = 0
+
+    def _progress(self, value: float, text: str) -> None:
+        self.value = max(self.value, min(value, 1.0))
+        if self.bar is not None:
+            self.bar.progress(self.value, text=text)
+
+    def _start(self, key: str, label: str) -> None:
+        if key not in self.steps:
+            self.steps[key] = self.timeline.status(label, type="step", state="running")
+        self.open_step = key
+
+    def _complete(self, key: str, label: str) -> None:
+        if key in self.steps:
+            self.steps[key].update(label=label, state="complete")
+        if self.open_step == key:
+            self.open_step = None
+
+    def _note(self, text: str) -> None:
+        if self.open_step:
+            self.steps[self.open_step].markdown(text)
+
+    def feed(self, seconds: float, role: str, message: str) -> None:
+        self.lines.append(f"{seconds:6.1f}s  {role:<12} | {message}")
+        verdict = re.match(r"Q(\d+): (VERIFIED|REJECTED)", message)
+        if role == "Workflow" and message.startswith("Concurrent stage"):
+            self._start("write", "Summarizer and Quiz Maker are writing, in parallel")
+            self._progress(0.05, "Writing the summary and the quiz...")
+        elif role in ("Summarizer", "Quiz Maker") and message.startswith("finished"):
+            self.writers_done.add(role)
+            self._note(f":material/check: {role} {message}")
+            self._progress(0.05 + 0.2 * len(self.writers_done), "Writing the summary and the quiz...")
+        elif role == "Workflow" and message.startswith("Sequential stage: Fact-Checker"):
+            found = re.search(r"(\d+) questions", message)
+            self.questions = int(found.group(1)) if found else 0
+            self._complete("write", "Summary and quiz written")
+            self._start("check", f"Fact-Checker is looking up {self.questions} questions in your notes")
+            self._progress(0.45, "Fact-Checker is searching your notes...")
+        elif role == "Fact-Checker" and message.startswith("search_notes("):
+            self.searches += 1
+            total = max(self.questions, 1)
+            done = min(self.searches, total)
+            self._progress(0.45 + 0.5 * done / total, f"Fact-Checker is searching your notes ({done} of {total})")
+        elif role == "Fact-Checker" and verdict:
+            icon = ":green[:material/check_circle:]" if verdict[2] == "VERIFIED" else ":red[:material/cancel:]"
+            self._note(f"{icon} Question {verdict[1]} {verdict[2].lower()}")
+        elif role == "Fact-Checker" and re.match(r"\d+ verified, \d+ rejected", message):
+            self._complete("check", f"Fact-Checker: {message.split(' (')[0]}")
+            self._progress(1.0, "Checked. Review the results below.")
+        elif role == "Workflow" and message.startswith("Sequential stage: Editor"):
+            self._start("edit", "Editor is writing the study pack")
+            self._progress(0.1, "Editor is writing the study pack...")
+        elif role == "Editor" and message.startswith("save_study_pack("):
+            if "-> rejected" in message:
+                self._note(":orange[:material/replay:] The save check found a mismatch, so the Editor tries again")
+                self._progress(0.5, "Editor is correcting the study pack...")
+            elif "-> error" in message:
+                self._note(":red[:material/error:] Saving failed")
+            else:
+                self._note(":material/save: Saved to `output/`")
+                self._progress(0.9, "Study pack saved")
+        elif role == "Editor" and message.startswith("finished"):
+            self._complete("edit", "Study pack written and saved")
+        elif "retrying once" in message or "asking again" in message:
+            self._note(f":orange[:material/replay:] {role} gave unusable output and was asked again")
+        elif role == "Totta" and "switching" in message:
+            self._note(":orange[:material/swap_horiz:] Model unavailable, switched to the fallback model")
+
+    def sync(self, events: list[tuple[float, str, str]]) -> None:
+        """Feed events that arrived since the last call, then redraw the log once."""
+        new = events[self.fed:]
+        self.fed += len(new)
+        for event in new:
+            self.feed(*event)
+        if new:
+            self.log.code("\n".join(self.lines), language=None, wrap_lines=True)
+
+    def finish(self, seconds: float, error: bool = False) -> None:
+        if self.open_step:
+            self.steps[self.open_step].update(state="error" if error else "complete")
+        if self.bar is not None:
+            self.bar.progress(self.value if error else 1.0, text=f"Stopped after {seconds:.0f} s" if error else f"Done in {seconds:.0f} s")
+        self.log.code("\n".join(self.lines) or "(no trace)", language=None, wrap_lines=True)
+
+
+def run_stage(
+    factory: AgentFactory, make_coro: Callable[[], Coroutine[Any, Any, Any]], trace_key: str
+) -> Any | None:
+    """Run one async workflow stage while a ProgressView shows the agents' progress live.
+
+    The trace listener only collects events (tools may run in another thread); a small task on the
+    event loop feeds them to the view. Expected failures become a clear message, never a stack trace.
+    """
+    events: list[tuple[float, str, str]] = []
     started = time.perf_counter()
-    stage = {"label": label}
 
     def listener(role: str, message: str) -> None:
-        lines.append(f"{time.perf_counter() - started:6.1f}s  {role:<12} | {message}")
-        if role == "Workflow":
-            stage["label"] = message
+        events.append((time.perf_counter() - started, role, message))
+
+    view = ProgressView()
+
+    async def refresh_until_done(task: asyncio.Task[Any]) -> None:
+        while not task.done():
+            view.sync(events)
+            await asyncio.sleep(0.3)
+
+    async def main() -> Any:
+        task = asyncio.create_task(make_coro())
+        try:
+            await refresh_until_done(task)
+            return await task
+        finally:
+            await factory.aclose()  # close HTTP connections before asyncio.run() closes the loop
 
     error: str | None = None
     result: Any = None
-    with st.status(label, expanded=True) as status:
-        box = st.empty()
+    add_trace_listener(listener)
+    try:
+        result = asyncio.run(main())
+    except (ConfigError, AgentRunError) as err:
+        error = str(err)
+    except Exception:  # noqa: BLE001 - details go to the terminal, not the page
+        logger.error("Unexpected error in the web UI:\n%s", traceback.format_exc())
+        error = "An unexpected error occurred. Details were written to the terminal running Streamlit."
+    finally:
+        remove_trace_listener(listener)
 
-        async def refresh_until_done(task: asyncio.Task[Any]) -> None:
-            shown, label_shown = 0, label
-            while not task.done():
-                if len(lines) != shown:
-                    shown = len(lines)
-                    box.code("\n".join(lines), language=None, wrap_lines=True)
-                if stage["label"] != label_shown:
-                    label_shown = stage["label"]
-                    status.update(label=label_shown, expanded=True)
-                await asyncio.sleep(0.3)
-
-        async def main() -> Any:
-            task = asyncio.create_task(make_coro())
-            try:
-                await refresh_until_done(task)
-                return await task
-            finally:
-                await factory.aclose()  # close HTTP connections before asyncio.run() closes the loop
-
-        add_trace_listener(listener)
-        try:
-            result = asyncio.run(main())
-        except (ConfigError, AgentRunError) as err:
-            error = str(err)
-        except Exception:  # noqa: BLE001 - details go to the terminal, not the page
-            logger.error("Unexpected error in the web UI:\n%s", traceback.format_exc())
-            error = "An unexpected error occurred. Details were written to the terminal running Streamlit."
-        finally:
-            remove_trace_listener(listener)
-
-        box.code("\n".join(lines) or "(no trace)", language=None, wrap_lines=True)
-        seconds = time.perf_counter() - started
-        if error:
-            status.update(label=f"{label}: failed after {seconds:.0f} s", state="error", expanded=True)
-        else:
-            status.update(label=f"{label}: done in {seconds:.0f} s", state="complete", expanded=False)
-
-    st.session_state[trace_key] = lines
+    seconds = time.perf_counter() - started
+    view.sync(events)
+    view.finish(seconds, error=bool(error))
+    st.session_state[trace_key] = {"events": list(events), "seconds": seconds, "error": bool(error)}
     if error:
         st.error(error)
         return None
@@ -132,28 +222,31 @@ def demo_result(demo: dict[str, Any]) -> StudyPackResult:
     )
 
 
-def replay_stage(label: str, events: list[list[Any]], trace_key: str) -> None:
-    """Show a recorded trace in a status box, faster than real time (REPLAY_SPEED, default 8x)."""
-    lines: list[str] = []
-    with st.status(f"{label} (replay)", expanded=True) as status:
-        box = st.empty()
-        previous = 0.0
-        for seconds, role, message in events:
-            time.sleep(min(seconds - previous, 4.0) / REPLAY_SPEED)
-            previous = seconds
-            lines.append(f"{seconds:6.1f}s  {role:<12} | {message}")
-            box.code("\n".join(lines), language=None, wrap_lines=True)
-            if role == "Workflow":
-                status.update(label=f"{message} (replay)", expanded=True)
-        took = events[-1][0] if events else 0
-        status.update(label=f"{label}: done in {took:.0f} s (recorded run)", state="complete", expanded=False)
-    st.session_state[trace_key] = lines
+def replay_stage(events: list[list[Any]], trace_key: str) -> None:
+    """Show a recorded trace in a ProgressView, faster than real time (REPLAY_SPEED, default 8x)."""
+    view = ProgressView()
+    shown: list[tuple[float, str, str]] = []
+    previous = 0.0
+    for seconds, role, message in events:
+        time.sleep(min(seconds - previous, 4.0) / REPLAY_SPEED)
+        previous = seconds
+        shown.append((seconds, role, message))
+        view.sync(shown)
+    took = events[-1][0] if events else 0.0
+    view.finish(took)
+    st.session_state[trace_key] = {"events": shown, "seconds": took, "error": False, "replay": True}
 
 
-def show_saved_trace(title: str, key: str) -> None:
-    if st.session_state.get(key):
-        with st.expander(title):
-            st.code("\n".join(st.session_state[key]), language=None, wrap_lines=True)
+def show_saved_run(title: str, key: str) -> None:
+    """After the rerun, fold the finished stage into one line that still opens the steps and the log."""
+    run = st.session_state.get(key)
+    if not run:
+        return
+    label = f"{title} in {run['seconds']:.0f} s" + (" (recorded run)" if run.get("replay") else "")
+    with st.status(label, type="compact", state="error" if run["error"] else "complete"):
+        view = ProgressView(live=False)
+        view.sync([tuple(event) for event in run["events"]])
+        view.finish(run["seconds"], error=run["error"])
 
 
 STYLE = """
@@ -391,7 +484,7 @@ if st.button("Generate study pack", type="primary", icon=":material/auto_awesome
     for key in ("result", "pack_markdown", "pack_name", "pack_saved", "trace_edit"):
         st.session_state.pop(key, None)
     if REPLAY:
-        replay_stage("Generating and fact-checking", demo["trace_generate"], "trace_generate")
+        replay_stage(demo["trace_generate"], "trace_generate")
         st.session_state.update(
             result=demo_result(demo), source_name=demo["source_name"], run_id=st.session_state.get("run_id", 0) + 1
         )
@@ -405,16 +498,14 @@ if st.button("Generate study pack", type="primary", icon=":material/auto_awesome
     if warning:
         st.warning(f"Warning: {warning}")
     factory = AgentFactory(load_settings(model=model))
-    result = run_stage(
-        "Generating and fact-checking", factory, lambda: generate_and_check(factory, notes), "trace_generate"
-    )
+    result = run_stage(factory, lambda: generate_and_check(factory, notes), "trace_generate")
     if result is not None:
         st.session_state.update(
             result=result, factory=factory, source_name=source_name, run_id=st.session_state.get("run_id", 0) + 1
         )
         st.rerun()
 else:
-    show_saved_trace("Agent trace: generation and fact-checking", "trace_generate")
+    show_saved_run("Generated and checked", "trace_generate")
 
 
 # --- Page: results and human review ------------------------------------------------------------
@@ -445,15 +536,13 @@ if result is not None and result.summary is not None:
     st.write(f"**{len(approved)}** of {len(result.verified)} questions will go into your study pack.")
     if st.button("Create study pack", type="primary", icon=":material/task_alt:", key="create", disabled=not approved):
         if REPLAY:
-            replay_stage("Editor: writing the study pack", demo["trace_edit"], "trace_edit")
+            replay_stage(demo["trace_edit"], "trace_edit")
             st.session_state.update(pack_markdown=demo["pack_markdown"], pack_name=demo["pack_name"], pack_saved=False)
             st.rerun()
         factory: AgentFactory = st.session_state["factory"]
         name = st.session_state["source_name"]
         checked: StudyPackResult = result  # narrowed above; the lambda needs a non-optional name
-        done = run_stage(
-            "Editor: writing the study pack", factory, lambda: edit_and_save(factory, checked, approved, name), "trace_edit"
-        )
+        done = run_stage(factory, lambda: edit_and_save(factory, checked, approved, name), "trace_edit")
         if done is not None and done.saved_path:
             st.session_state.update(
                 pack_markdown=Path(done.saved_path).read_text(encoding="utf-8"),
@@ -462,7 +551,7 @@ if result is not None and result.summary is not None:
             )
             st.rerun()
     else:
-        show_saved_trace("Agent trace: Editor", "trace_edit")
+        show_saved_run("Study pack written", "trace_edit")
 
 
 # --- Page: output ------------------------------------------------------------------------------
